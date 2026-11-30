@@ -377,6 +377,7 @@ async function showJob({ jobId, clientId }) {
       const origin = h("p", { class: "muted" });
       const banner = h("div", { class: "pay-banner", hidden: true });
       const proofBar = h("div", { class: "proof-bar", hidden: true });
+      const holdBar = h("div", { class: "hold-bar", hidden: true });
       const tabsBar = h("div", { class: "tabs" });
       const tabBody = h("div", { class: "tab-body" });
       let tab = "itens", filesP = null;
@@ -385,9 +386,13 @@ async function showJob({ jobId, clientId }) {
         clear(head); clear(origin);
         if (!job) { head.append(h("h2", { class: "serif" }, "Novo trabalho")); return; }
         const order = jobOrder(job), i = order.indexOf(job.status);
-        head.append(h("h2", { class: "serif" }, job.reference), pill(job.status), h("span", { class: "phase-tag" }, label(job.phase)), h("div", { class: "spacer" }),
-          i > 0 ? btn(`← ${order[i - 1]}`, () => move(-1)) : null,
-          i < order.length - 1 ? btn(`${order[i + 1]} →`, () => move(1), "primary") : null);
+        head.append(h("h2", { class: "serif" }, job.reference), jobPill(job), h("span", { class: "phase-tag" }, label(job.phase)), h("div", { class: "spacer" }),
+          !job.on_hold && !["Completo", "Entregue"].includes(job.status) ? btn("⏸ Stand-by", () => setHold(true), "sm", { title: "Pôr o trabalho em pausa (não é apagado)" }) : null,
+          !job.on_hold && i > 0 ? btn(`← ${order[i - 1]}`, () => move(-1)) : null,
+          !job.on_hold && i < order.length - 1 ? btn(`${order[i + 1]} →`, () => move(1), "primary") : null);
+        clear(holdBar); holdBar.hidden = !job.on_hold;
+        if (job.on_hold) holdBar.append(h("div", { class: "grow" }, h("b", {}, "Em stand-by"), ` desde ${job.hold_since ? fmtDateFull(job.hold_since) : "—"} · estava em «${job.status}»`,
+          h("div", { class: "muted" }, "Não aparece em Atrasado, Por cobrar nem na lista principal.")), btn("▶ Retomar", () => setHold(false)));
         renderProof();
         const bits = [];
         if (job.quote_number) bits.push(`Veio do orçamento ${job.quote_number}`);
@@ -410,6 +415,10 @@ async function showJob({ jobId, clientId }) {
         if (r.ok) { job = r.value; renderHead(); renderTabs(); }
       }
       const hasPrint = () => (job.items || []).some((i) => i.category === "impressao");
+      async function setHold(on) {
+        if (on && !(await confirmDialog("Pôr em stand-by", "O trabalho fica guardado, mas sai das listas e dos números do Hoje até o retomares.", { yes: "Pôr em stand-by", no: "Cancelar" }))) return;
+        if ((await run(() => API.setHold(job.id, on))).ok) { toast(on ? "Trabalho em stand-by." : "Trabalho retomado."); await reload(); }
+      }
       async function setStatus(target) { if ((await run(() => API.setJobStatus(job.id, target))).ok) { await reload(); return true; } return false; }
       async function move(step) {
         const order = jobOrder(job), target = order[order.indexOf(job.status) + step];
@@ -423,6 +432,7 @@ async function showJob({ jobId, clientId }) {
       /* Barra da prova: digital na fase de design, física no início da impressão (enquanto «Adjudicado»). */
       function renderProof() {
         clear(proofBar); proofBar.hidden = true;
+        if (job.on_hold) return;
         if (!job) return;
         const design = job.phase === "design" && ["Adjudicado", "Em criação"].includes(job.status);
         const print = job.phase === "impressao" && job.status === "Adjudicado";
@@ -561,7 +571,7 @@ async function showJob({ jobId, clientId }) {
           h("label", { class: "field" }, h("span", { class: "lab" }, "Prazo"), F.due),
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
       renderHead(); renderTabs();
-      return h("div", { class: "modal-body" }, head, origin, proofBar, banner, grid,
+      return h("div", { class: "modal-body" }, head, origin, holdBar, proofBar, banner, grid,
         h("label", { class: "field block" }, h("span", { class: "lab" }, "Notas"), F.notes),
         tabsBar, tabBody, err,
         h("div", { class: "modal-foot" },

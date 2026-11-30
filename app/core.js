@@ -54,7 +54,7 @@ const opts = (values) => values.map((v) => ({ label: label(v), value: v }));
 
 const STATUS_COLORS = {
   "Em orçamento": ["#efede7", "#5b5851"], Adjudicado: ["#e3eaf4", "#2d4b78"], "Em criação": ["#ebe4f3", "#5a3d80"], "Em produção": ["#f7ebd0", "#85570b"],
-  Completo: ["#dbeee3", "#24604a"], Entregue: ["#e6e4df", "#3d3b36"],
+  Completo: ["#dbeee3", "#24604a"], Entregue: ["#e6e4df", "#3d3b36"], "Stand-by": ["#e6e3f1", "#4a3f86"],
   rascunho: ["#efede7", "#5b5851"], enviado: ["#e3eaf4", "#2d4b78"], aceite: ["#dbeee3", "#24604a"], recusado: ["#f3dedb", "#8f2d1f"],
   reuniao: ["#e3eaf4", "#2d4b78"], instalacao: ["#f7ebd0", "#85570b"], visita: ["#dbeee3", "#24604a"], entrega: ["#e6e4df", "#3d3b36"],
   lead: ["#efede7", "#5b5851"], ativo: ["#dbeee3", "#24604a"], recorrente: ["#e3eaf4", "#2d4b78"], inativo: ["#e6e4df", "#77746c"],
@@ -205,6 +205,7 @@ function pill(status, text) {
   const [bg, fg] = STATUS_COLORS[status] || ["#efede7", "#5b5851"];
   return h("span", { class: "pill", style: { background: bg, color: fg } }, text || label(status));
 }
+function jobPill(j) { return j.on_hold ? pill("Stand-by") : pill(j.status); }
 function priorityCell(p) {
   return h("span", { class: "prio" }, h("i", { style: { background: PRIORITY_COLORS[p] || "#8a877f" } }), PRIORITIES[p] || "—");
 }
@@ -434,6 +435,7 @@ const API = {
   saveCalcSettings: (data) => rpc("wp_save_calc", { p_data: data }),
   setGoal: (cents, month) => rpc("wp_set_goal", { p_cents: cents, p_month: month || null, p_today: todayISO() }),
   setDesignProof: (id, st) => rpc("wp_set_design_proof", { p_id: id, p_state: st }),
+  setHold: (id, hold) => rpc("wp_set_hold", { p_id: id, p_hold: hold, p_today: todayISO() }),
   startPrint: (id, status, owner) => rpc("wp_start_print", { p_id: id, p_status: status, p_owner: owner ?? null }),
   setPrintProof: (id, st) => rpc("wp_set_print_proof", { p_id: id, p_state: st }),
   monthReport: (month) => rpc("wp_month_report", { p_month: month, p_today: todayISO() }),

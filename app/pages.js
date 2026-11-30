@@ -183,7 +183,7 @@ async function pageClient(root, id) {
   const tabs = {
     Trabalhos: () => table(["Ref.", "Trabalho", "Estado", "Prioridade", "Prazo", "Pagamento", { t: "Valor s/ IVA", r: true }], ov.jobs.map((j) => ({
       onClick: () => openJob({ jobId: j.id }),
-      cells: [j.reference, { t: j.title, b: true }, pill(j.status), priorityCell(j.priority), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
+      cells: [j.reference, { t: j.title, b: true }, jobPill(j), priorityCell(j.priority), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
     })), { empty: "Este cliente ainda não tem trabalhos." }),
     Agenda: () => h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo evento", async () => { if (await editEvent(null, { client_id: c.id })) refresh(); }, "primary")),
       eventsTable(ov.events || [], refresh)),
@@ -256,19 +256,27 @@ async function pageJobs(root) {
     const rowOf = (j) => ({
       onClick: () => openJob({ jobId: j.id }),
       cells: [j.reference, { t: j.title, b: true },
-        j.client_name, pill(j.status), proofCell(j), priorityCell(j.priority), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
+        j.client_name, jobPill(j), proofCell(j), priorityCell(j.priority), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
     });
     let any = false;
     for (const [key, name] of PHASE_SECTIONS) {
-      const rows = shown.filter((j) => (j.phase || "impressao") === key);
+      const rows = shown.filter((j) => !j.on_hold && (j.phase || "impressao") === key);
       if (!rows.length && key === "outros") continue;                    // «Outros» só aparece se tiver trabalhos
       if (!rows.length && !shown.length) continue;
       any = any || rows.length > 0;
       host.append(h("section", {}, sectionLabel(`${name}  ·  ${rows.length}`),
         rows.length ? table(head, rows.map(rowOf)) : emptyNote(`Sem trabalhos em ${name.toLowerCase()}.`)));
     }
+    const held = shown.filter((j) => j.on_hold);
+    if (held.length) {                                                   // Stand-by: secção à parte, fechada por defeito
+      host.append(h("section", {}, h("h3", { class: "section hold-toggle", tabindex: 0, role: "button", onclick: () => { F.jobs.showHold = !F.jobs.showHold; draw(); } },
+        `${F.jobs.showHold ? "▾" : "▸"} Em stand-by  ·  ${held.length}`),
+        F.jobs.showHold ? h("div", { class: "held" }, table(head, held.map(rowOf))) : null));
+      any = true;
+    }
     if (!shown.length) host.append(emptyNote(jobs.length ? "Nenhum trabalho com estes filtros." : "Ainda não há trabalhos. Crie um com «+ Novo trabalho»."));
-    total.textContent = shown.length ? `${shown.length} trabalho(s) · ${eur(shown.reduce((s, j) => s + j.net_cents, 0))} s/ IVA` : "";
+    const live = shown.filter((j) => !j.on_hold);
+    total.textContent = live.length ? `${live.length} trabalho(s) · ${eur(live.reduce((s, j) => s + j.net_cents, 0))} s/ IVA` : "";
   };
   root.append(pageHeader("Trabalhos", btn("+ Novo trabalho", () => openJob({}), "primary")),
     h("div", { class: "filters" },

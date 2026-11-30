@@ -4,7 +4,8 @@
    ============================================================================= */
 
 const app = document.getElementById("app");
-const NAV = [["hoje", "Hoje"], ["agenda", "Agenda"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["orcamentos", "Orçamentos"], ["tarefas", "Tarefas"], ["avencas", "Avenças"], ["relatorio", "Relatório"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"]];
+const NAV = [["hoje", "Hoje"], ["agenda", "Agenda"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["orcamentos", "Orçamentos"], ["tarefas", "Tarefas"], ["avencas", "Avenças"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
+const NAV_SEP_BEFORE = "relatorio";               // linha de separação: as estatísticas ficam por baixo de tudo o resto
 const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const storeSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
 const logoImg = (white) => h("img", { src: white ? "assets/logo-white.svg" : "assets/logo.svg", alt: "whiteprints", class: "logo" });
@@ -90,7 +91,7 @@ let shellBuilt = false, lastRender = 0, renderToken = 0;
 function showApp() {
   clear(app);
   const nav = h("nav", { class: "side" }, h("div", { class: "top" }, h("a", { href: "#/hoje", class: "brand", "aria-label": "Início" }, logoImg(true)),
-    h("div", { class: "nav-links" }, NAV.map(([k, t]) => h("a", { href: `#/${k}`, "data-k": k }, t)))),
+    h("div", { class: "nav-links" }, NAV.flatMap(([k, t]) => [k === NAV_SEP_BEFORE ? h("hr", { class: "nav-sep" }) : null, h("a", { href: `#/${k}`, "data-k": k }, t)]))),
     h("div", { class: "spacer" }),
     h("div", { class: "side-foot" },
       h("div", { class: "me" }, h("span", {}, "Sessão de "), h("b", {}, S.me.name)),
