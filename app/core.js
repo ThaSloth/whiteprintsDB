@@ -189,6 +189,18 @@ function payInfo(j, gross) {
 }
 const payText = (pi) => (pi.missing == null ? "" : ` · falta ${eur(pi.missing)}`);
 
+/* Endereço das páginas públicas (pedido.html, orcamento.html) — ficam ao lado de index.html. */
+function publicUrl(page, token) {
+  const u = new URL(`${page}.html`, location.href.split("#")[0].split("?")[0]);
+  u.searchParams.set("t", token);
+  return u.href;
+}
+function fmtDuration(sec) {
+  const s = Math.round(Number(sec) || 0);
+  if (s < 60) return `${s} s`;
+  return `${Math.floor(s / 60)} min${s % 60 ? " " + (s % 60) + " s" : ""}`;
+}
+
 /* ---------- texto ---------- */
 function slug(text) {
   const s = String(text || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
@@ -463,5 +475,11 @@ const API = {
   monthReport: (month) => rpc("wp_month_report", { p_month: month, p_today: todayISO() }),
   saveJob: (data, items) => rpc("wp_save_job", { p_data: data, p_items: items, p_today: todayISO() }),
   setJobStatus: (id, st) => rpc("wp_set_job_status", { p_id: id, p_status: st, p_today: todayISO() }),
+  newRequest: (clientId, newName) => rpc("wp_new_request", { p_client: clientId ?? null, p_new_name: newName || null, p_today: todayISO() }),
+  ensureToken: (id) => rpc("wp_ensure_token", { p_id: id }),
+  applyRequest: (id) => rpc("wp_apply_request", { p_id: id, p_today: todayISO() }),
+  renewQuote: (id) => rpc("wp_renew_quote", { p_id: id, p_today: todayISO() }),
+  notifications: () => rpc("wp_list_notifications"),
+  readNotifications: () => rpc("wp_read_notifications"),
   duplicateJob: (id, due) => rpc("wp_duplicate_job", { p_id: id, p_due: due, p_today: todayISO() }),
 };

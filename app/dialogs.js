@@ -269,6 +269,45 @@ async function repeatJobDialog(job) {
   return null;
 }
 
+/* ---------- enviar uma mensagem ao cliente (preparada e editável; sem envio automático) ---------- */
+function sendDialog({ title, text, subject, email, phone }) {
+  return openModal({ title, body: (close) => {
+    const ta = h("textarea", { rows: 10, value: text }), subj = h("input", { type: "text", value: subject || "" });
+    const digits = String(phone || "").replace(/\D/g, "");
+    const copy = async () => { try { await navigator.clipboard.writeText(ta.value); toast("Mensagem copiada."); } catch { ta.select(); toast("Selecione e copie (Ctrl/Cmd+C)."); } };
+    return h("div", { class: "modal-body" },
+      h("p", { class: "muted" }, "Reveja a mensagem antes de enviar. Pode editá-la à vontade."),
+      subject != null ? h("label", { class: "field block" }, h("span", { class: "lab" }, "Assunto"), subj) : null,
+      h("label", { class: "field block" }, h("span", { class: "lab" }, "Mensagem"), ta),
+      h("div", { class: "modal-foot" }, btn("Fechar", () => close()), h("div", { class: "spacer" }),
+        btn("Copiar", copy),
+        digits ? btn("WhatsApp", () => window.open(`https://wa.me/${digits}?text=${encodeURIComponent(ta.value)}`, "_blank")) : null,
+        email ? btn("Abrir no email", () => { location.href = `mailto:${email}?subject=${encodeURIComponent(subj.value)}&body=${encodeURIComponent(ta.value)}`; }, "primary") : null));
+  } });
+}
+const mySign = () => `${S.me ? S.me.name : ""}\nwhiteprints`;
+const requestMessage = (url) => `Olá,\n\nPara prepararmos o seu orçamento, pedimos que preencha este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
+const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nSegue o orçamento #${job.reference}, no valor de ${eur(total)}, válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}:\n${url}\n\nPode aprová-lo ou recusá-lo diretamente na página.\n\nCumprimentos,\n${mySign()}`;
+
+/* Novo pedido para o cliente preencher: cria o trabalho («Pedido recebido») e o link. */
+async function newRequestDialog() {
+  const clients = await API.clients();
+  const vals = await formDialog({
+    title: "Novo pedido para o cliente", ok: "Criar link", values: {},
+    intro: "Cria um trabalho «Pedido recebido» e um link único para o cliente preencher (só pode ser usado uma vez). Escolha um cliente existente ou escreva o nome de um novo.",
+    fields: [{ key: "client_id", label: "Cliente existente", type: "select", none: "— cliente novo —", options: clientOptions(clients) },
+      { key: "name", label: "Nome do cliente novo" }],
+    validate: (v) => (!v.client_id && !v.name ? "Escolha um cliente ou escreva o nome de um novo." : null),
+  });
+  if (!vals) return null;
+  const r = await run(() => API.newRequest(vals.client_id, vals.name));
+  if (!r.ok) return null;
+  const c = clients.find((x) => x.id === vals.client_id) || {};
+  await sendDialog({ title: `Pedido #${r.value.reference} criado`, text: requestMessage(publicUrl("pedido", r.value.token)),
+    subject: "O seu pedido — whiteprints", email: c.email, phone: c.phone });
+  return r.value.id;
+}
+
 /* ---------- janela de um trabalho ---------- */
 async function openJob({ jobId, clientId } = {}) {
   let next = null;
@@ -330,6 +369,7 @@ async function showJob({ jobId, clientId }) {
       const head = h("div", { class: "dialog-title" });
       const origin = h("p", { class: "muted" });
       const banner = h("div", { class: "pay-banner", hidden: true });
+      const reqBar = h("div", { class: "req-bar", hidden: true });
       const holdBar = h("div", { class: "hold-bar", hidden: true });
       const tabsBar = h("div", { class: "tabs" });
       const tabBody = h("div", { class: "tab-body" });
@@ -357,6 +397,7 @@ async function showJob({ jobId, clientId }) {
         if (job.delivered_on) bits.push(`Entregue em ${fmtDateFull(job.delivered_on)}`);
         origin.textContent = bits.join(" · ");
         origin.hidden = !bits.length;
+        renderReq();
         clear(banner); banner.hidden = true;
         const pi = payInfo(job, grossNow());
         if (pi) {
@@ -366,6 +407,45 @@ async function showJob({ jobId, clientId }) {
             pi.overdue ? ` · completo há ${pi.since} dia(s)` : ""),
             btn("Marcar como pago", async () => { if ((await run(() => API.markJobPaid(job.id))).ok) { toast("Marcado como pago."); await reload(); F.pay.value = "pago"; updatePay(); } }));
         }
+      }
+      function renderReq() {
+        clear(reqBar); reqBar.hidden = true;
+        if (!job) return;
+        const client = clients.find((c) => c.id === job.client_id) || {};
+        const rows = [];
+        const copyLink = async (page) => { const t = job.public_token || (await run(() => API.ensureToken(job.id))).value; if (!t) return; job.public_token = t;
+          try { await navigator.clipboard.writeText(publicUrl(page, t)); toast("Link copiado."); } catch { await inform("Link", publicUrl(page, t)); } };
+        const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t)), subject: "O seu pedido — whiteprints", email: client.email, phone: client.phone }); };
+        if (job.status === "Pedido recebido") {
+          if (!job.request) {
+            rows.push(h("div", { class: "grow" }, h("b", {}, "À espera do cliente"), h("div", { class: "muted" }, job.link_opened_at ? `O cliente abriu o link a ${fmtDateFull(isoOfTimestamp(job.link_opened_at))} mas ainda não enviou o pedido.` : "O cliente ainda não abriu o link.")),
+              job.public_token ? [btn("Copiar link", () => copyLink("pedido")), btn("Enviar…", sendReq)] : null);
+          } else {
+            const r = job.request, cats = (r.cats || []).map((c) => [c.label, c.qty ? `${c.qty} un` : null, c.format, c.size].filter(Boolean).join(" · "));
+            rows.push(h("div", { class: "grow" }, h("b", {}, "Pedido preenchido pelo cliente"),
+              h("div", {}, cats.join("  |  ") || "—"),
+              r.details ? h("div", { class: "muted" }, r.details) : null,
+              h("div", { class: "muted" }, [r.name, r.email, r.phone, r.whatsapp ? "WhatsApp" : null, r.due_date ? `prazo pretendido ${fmtDateFull(r.due_date)}` : null, r.art === "design" ? "precisa de design" : "tem arte final", (r.files || []).length ? `${r.files.length} ficheiro(s)` : null].filter(Boolean).join(" · "))),
+              btn("Aplicar e passar a «Em orçamento»", async () => {
+                if ((await run(() => API.applyRequest(job.id))).ok) { toast("Pedido aplicado: acrescente os preços."); openNext = job.id; closeJob(job.id); }
+              }, "primary"));
+          }
+        } else if (job.public_token && ["Em orçamento"].includes(job.status)) {
+          const total = (() => { try { return totalsOf(editor.getLines()).gross_cents; } catch { return null; } })();
+          rows.push(h("div", { class: "grow" }, h("b", {}, "Orçamento por link"),
+            h("div", { class: "muted" }, [job.quote_opened_at ? `Aberto pelo cliente a ${fmtDateFull(isoOfTimestamp(job.quote_opened_at))}` : "Ainda não aberto pelo cliente",
+              job.quote_read_seconds ? `leu durante ${fmtDuration(job.quote_read_seconds)}` : null].filter(Boolean).join(" · "))),
+            btn("Copiar link", () => copyLink("orcamento")),
+            btn("Enviar orçamento…", () => sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage(job, publicUrl("orcamento", job.public_token), total ?? 0),
+              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone }), "primary"));
+          if (job.quote_update_requested) rows.push(h("div", { class: "grow warn" }, h("b", {}, "O cliente pediu a atualização do orçamento."), h("div", { class: "muted" }, "Reveja os preços e renove a validade.")),
+            btn("Renovar validade (hoje)", async () => { if ((await run(() => API.renewQuote(job.id))).ok) { toast("Validade renovada."); await reload(); } }));
+        } else if (job.public_token && job.quote_answer) {
+          rows.push(h("div", { class: "grow" }, h("b", {}, job.quote_answer === "aprovado" ? "O cliente aprovou o orçamento" : "O cliente recusou o orçamento"),
+            job.client_due_proposal && job.client_due_proposal !== job.due_date ? h("div", {}, `Prazo preferido pelo cliente: ${fmtDateFull(job.client_due_proposal)}`) : null),
+            job.client_due_proposal && job.client_due_proposal !== job.due_date ? btn("Usar este prazo", () => { F.due.value = job.client_due_proposal; toast("Prazo preenchido: clique em Guardar."); }) : null);
+        }
+        if (rows.length) { reqBar.hidden = false; rows.forEach((x) => reqBar.append(h("div", { class: "req-row" }, x))); }
       }
       async function reload() {
         const r = await run(() => API.job(job.id));
@@ -440,7 +520,7 @@ async function showJob({ jobId, clientId }) {
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
       renderHead(); renderTabs();
-      return h("div", { class: "modal-body" }, head, origin, holdBar, banner, grid,
+      return h("div", { class: "modal-body" }, head, origin, holdBar, banner, reqBar, grid,
         h("label", { class: "field block" }, h("span", { class: "lab" }, "Notas"), F.notes),
         tabsBar, tabBody, err,
         h("div", { class: "modal-foot" },

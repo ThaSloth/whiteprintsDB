@@ -181,7 +181,7 @@ async function pageClient(root, id) {
   const tabs = {
     Trabalhos: () => table(["Nº", "Categorias", "Estado", "Prazo", "Pagamento", { t: "Valor s/ IVA", r: true }], ov.jobs.map((j) => ({
       onClick: () => openJob({ jobId: j.id }),
-      cells: [{ t: orderNo(j.reference), b: true }, catTags(j), jobPill(j), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
+      cells: [{ t: orderNo(j.reference), b: true }, catTags(j), statusCell(j), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
     })), { empty: "Este cliente ainda não tem trabalhos." }),
     Agenda: () => h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo evento", async () => { if (await editEvent(null, { client_id: c.id })) refresh(); }, "primary")),
       eventsTable(ov.events || [], refresh)),
@@ -229,6 +229,11 @@ function catTags(j) {
   const cats = (j.cats || []);
   return cats.length ? h("span", { class: "tags" }, cats.map((c) => h("span", { class: `tag t-${c.replace(/\s/g, "-")}` }, label(c)))) : { t: "—", c: "muted" };
 }
+/* Estado + pequena nota nos «Pedido recebido» (preenchido / à espera). */
+function statusCell(j) {
+  if (j.status !== "Pedido recebido" || j.on_hold) return { node: jobPill(j) };
+  return { node: h("span", {}, jobPill(j), " ", h("span", { class: j.request_at ? "ok b" : "muted", style: { fontSize: "12px" } }, j.request_at ? "preenchido" : j.public_token ? "à espera do cliente" : "")) };
+}
 async function pageJobs(root) {
   if (F.pendingJobStatus) { F.jobs.status = F.pendingJobStatus; F.pendingJobStatus = null; }
   const jobs = await API.jobs();
@@ -242,7 +247,7 @@ async function pageJobs(root) {
     const head = ["Nº", "Cliente", "Categorias", "Estado", "Prazo de entrega", "Pagamento", { t: "Valor s/ IVA", r: true }];
     const rowOf = (j) => ({
       onClick: () => openJob({ jobId: j.id }),
-      cells: [{ t: orderNo(j.reference), b: true }, { t: j.client_name, b: true }, catTags(j), jobPill(j),
+      cells: [{ t: orderNo(j.reference), b: true }, { t: j.client_name, b: true }, catTags(j), statusCell(j),
         dueCell(j.due_date, j.delivered_on, j.status === "Entregue" || j.status === "Cancelado"), payLabel(j), moneyCell(j.net_cents)],
     });
     const live = shown.filter((j) => !j.on_hold);
@@ -256,7 +261,7 @@ async function pageJobs(root) {
     if (!shown.length) host.append(emptyNote(jobs.length ? "Nenhum trabalho com estes filtros." : "Ainda não há trabalhos. Crie um com «+ Novo trabalho»."));
     total.textContent = live.length ? `${live.length} trabalho(s) · ${eur(live.reduce((s, j) => s + j.net_cents, 0))} s/ IVA` : "";
   };
-  root.append(pageHeader("Trabalhos", btn("+ Novo trabalho", () => openJob({}), "primary")),
+  root.append(pageHeader("Trabalhos", btn("+ Pedido ao cliente", async () => { if (await newRequestDialog()) refresh(); }), btn("+ Novo trabalho", () => openJob({}), "primary")),
     h("div", { class: "filters" },
       selectBox([["Em curso", "open"], ["Todos", "all"], ...JOB_STATUSES.map((s) => [s, s])], F.jobs.status, (v) => { F.jobs.status = v; draw(); }),
       selectBox([["Todas as categorias", ""], ...ITEM_CATS.map((c) => [label(c), c])], F.jobs.cat, (v) => { F.jobs.cat = v; draw(); }),

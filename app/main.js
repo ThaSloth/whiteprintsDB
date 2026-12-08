@@ -4,6 +4,29 @@
    ============================================================================= */
 
 const app = document.getElementById("app");
+let bellCount = 0, bellBtn = null;
+async function refreshBell() {
+  if (!bellBtn) return;
+  try { const n = await API.notifications(); bellCount = Number(n.unread) || 0; bellBtn._data = n; } catch { return; }
+  bellBtn.textContent = "🔔" + (bellCount ? ` ${bellCount}` : "");
+  bellBtn.classList.toggle("has", bellCount > 0);
+  bellBtn.title = bellCount ? `${bellCount} notificação(ões) por ler` : "Notificações";
+}
+async function openBell() {
+  await refreshBell();
+  const items = (bellBtn._data && bellBtn._data.items) || [];
+  const unreadIds = new Set(items.filter((n) => !n.is_read).map((n) => n.id));
+  await openModal({ title: "Notificações", body: (close) => h("div", { class: "modal-body" },
+    items.length ? h("div", { class: "rows bell-list" }, items.map((n) => h("div", { class: "row-card bell-item" + (unreadIds.has(n.id) ? " new" : ""), tabindex: 0,
+      onclick: () => { close(n.job_id); } },
+      unreadIds.has(n.id) ? h("span", { class: "dot" }) : null,
+      h("div", { class: "grow" }, h("b", {}, n.title), n.body ? h("div", { class: "muted" }, n.body) : null,
+        h("div", { class: "muted small" }, new Date(n.created_at).toLocaleString("pt-PT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })))))) : emptyNote("Sem notificações."),
+    h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close()))) }).then(async (jobId) => {
+    if (unreadIds.size) { await run(() => API.readNotifications()); await refreshBell(); }
+    if (typeof jobId === "number") openJob({ jobId });
+  });
+}
 const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
 const NAV_SEP_BEFORE = "relatorio";               // linha de separação: as estatísticas ficam por baixo de tudo o resto
 const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -98,7 +121,10 @@ function showApp() {
       h("button", { type: "button", class: "ghost", onclick: pickMe }, "Trocar de pessoa"),
       h("button", { type: "button", class: "ghost", onclick: exportBackup }, "Cópia de segurança"),
       h("button", { type: "button", class: "ghost", onclick: logout }, "Terminar sessão")));
+  bellBtn = h("button", { type: "button", class: "bell-btn", "aria-label": "Notificações", onclick: openBell }, "🔔");
+  nav.querySelector(".top").append(bellBtn);
   app.append(h("div", { class: "shell" }, nav, h("main", { id: "view" })));
+  refreshBell(); setInterval(() => { if (S.me && document.visibilityState === "visible") refreshBell(); }, 60000);
   if (!shellBuilt) {
     window.addEventListener("hashchange", () => renderPage());
     document.addEventListener("visibilitychange", () => {
@@ -138,6 +164,7 @@ window.renderPage = async function renderPage() {
   view.scrollTop = scroll;
   lastRender = Date.now();
   document.title = "whiteprints";
+  refreshBell();
 };
 
 /* ---------- cópia de segurança: um ZIP com um CSV por tabela ---------- */
