@@ -343,3 +343,19 @@ details.calc-details summary{cursor:pointer;font-weight:600}
 @media (max-width:1100px){.kpis{grid-template-columns:repeat(4,1fr)}}
 @media (max-width:1100px){.ag-split{grid-template-columns:minmax(0,1fr)}.ag-tasks{position:static}.task-list{max-height:none}}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}}
+
+/* ---- Fase 2: sino, painel do pedido/orçamento por link ---- */
+.top{position:relative}
+.bell-item.new{background:#fffaf0}.bell-item .dot{width:8px;height:8px;border-radius:50%;background:#c0392b;flex:none}
+.req-bar{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.req-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.req-row .grow.warn{background:#f7ebd0;color:#85570b;border-radius:8px;padding:6px 10px}
+
+
+
+.bell-btn{position:fixed;top:14px;right:14px;z-index:30;width:42px;height:42px;border-radius:50%;background:#1d1d1b;border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 8px #0003;padding:0}
+.bell-btn svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.bell-btn .bell-n{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:#fff;color:#1d1d1b;border:2px solid #1d1d1b;font:600 11px/14px inherit;display:flex;align-items:center;justify-content:center;padding:0 4px;box-sizing:border-box}
+.bell-btn .bell-n[hidden]{display:none}
+@media (max-width:700px){.bell-btn{top:10px;right:10px;width:38px;height:38px}}
+.bell-item .muted{white-space:pre-line}

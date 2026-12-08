@@ -161,6 +161,31 @@ ALTER TABLE jobs ADD COLUMN IF NOT EXISTS hold_since DATE;
 -- Dia em que o orçamento foi feito (a validade de 7 dias úteis conta daqui).
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quoted_on  DATE;
 
+-- FASE 2 · pedidos e orçamentos por link: cada trabalho pode ter um link único (token) para o cliente
+-- preencher o pedido (uma só vez) e depois ver/aprovar o orçamento.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS public_token           TEXT;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS request                JSONB;        -- respostas do cliente ao formulário
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS request_at             TIMESTAMPTZ;  -- quando o cliente enviou o pedido
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS link_opened_at         TIMESTAMPTZ;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quote_opened_at        TIMESTAMPTZ;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quote_read_seconds     INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quote_answer           TEXT;         -- aprovado | recusado
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS client_due_proposal    DATE;         -- prazo que o cliente prefere
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quote_update_requested BOOLEAN NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_public_token ON jobs(public_token) WHERE public_token IS NOT NULL;
+
+-- Sino: avisos para a equipa.
+CREATE TABLE IF NOT EXISTS notifications (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    kind        TEXT NOT NULL,
+    job_id      BIGINT REFERENCES jobs(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    body        TEXT,
+    is_read     BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(is_read, created_at DESC);
+
 -- FASE 1 · simplificação (repetível; em bases antigas faz a migração, em bases novas não faz nada):
 --  · orçamentos por aceitar viram trabalhos («Em orçamento»; os recusados ficam «Cancelado»);
 --  · todos os trabalhos passam a ter número 0001, 0002… por ordem de criação;
@@ -952,22 +977,291 @@ BEGIN
 END $$;
 
 
+-- ======= FASE 2 · funções =======
+
+-- Dias úteis (sem fins de semana nem feriados nacionais), igual ao da app.
+CREATE OR REPLACE FUNCTION wp_easter(p_year integer) RETURNS date
+LANGUAGE plpgsql IMMUTABLE SET search_path = public AS $$
+DECLARE a int; b int; c int; d int; e int; f int; g int; hh int; i int; k int; l int; m int; mon int; dd int;
+BEGIN
+    a := p_year % 19; b := p_year / 100; c := p_year % 100; d := b / 4; e := b % 4; f := (b + 8) / 25; g := (b - f + 1) / 3;
+    hh := (19 * a + b - d - g + 15) % 30; i := c / 4; k := c % 4; l := (32 + 2 * e + 2 * i - hh - k) % 7;
+    m := (a + 11 * hh + 22 * l) / 451; mon := (hh + l - 7 * m + 114) / 31; dd := ((hh + l - 7 * m + 114) % 31) + 1;
+    RETURN make_date(p_year, mon, dd);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_is_business_day(p_day date) RETURNS boolean
+LANGUAGE plpgsql IMMUTABLE SET search_path = public AS $$
+DECLARE y int := extract(year FROM p_day)::int; e date := wp_easter(y);
+BEGIN
+    IF extract(isodow FROM p_day) IN (6, 7) THEN RETURN false; END IF;
+    IF to_char(p_day, 'MM-DD') IN ('01-01', '04-25', '05-01', '06-10', '08-15', '10-05', '11-01', '12-01', '12-08', '12-25') THEN RETURN false; END IF;
+    IF p_day IN (e - 2, e, e + 60) THEN RETURN false; END IF;
+    RETURN true;
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_add_business_days(p_day date, p_n integer) RETURNS date
+LANGUAGE plpgsql IMMUTABLE SET search_path = public AS $$
+DECLARE d date := p_day; left_n int := p_n;
+BEGIN
+    WHILE left_n > 0 LOOP
+        d := d + 1;
+        IF wp_is_business_day(d) THEN left_n := left_n - 1; END IF;
+    END LOOP;
+    RETURN d;
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_new_token() RETURNS text
+LANGUAGE sql VOLATILE SET search_path = public AS $$
+    SELECT replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+$$;
+
+-- Equipa: cria um pedido para enviar ao cliente (cliente existente ou novo só com o nome).
+CREATE OR REPLACE FUNCTION wp_new_request(p_client bigint, p_new_name text, p_today date) RETURNS jsonb
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_client bigint := p_client; v_id bigint; v_ref text; v_token text;
+BEGIN
+    IF v_client IS NULL THEN
+        IF coalesce(btrim(p_new_name), '') = '' THEN RAISE EXCEPTION 'Indique o cliente.'; END IF;
+        INSERT INTO clients (name, status) VALUES (btrim(p_new_name), 'lead') RETURNING id INTO v_client;
+    END IF;
+    v_token := wp_new_token();
+    INSERT INTO jobs (reference, client_id, category, status, public_token)
+    VALUES (wp_next_job_number(), v_client, 'outro', 'Pedido recebido', v_token) RETURNING id, reference INTO v_id, v_ref;
+    RETURN jsonb_build_object('id', v_id, 'reference', v_ref, 'token', v_token);
+END $$;
+
+-- Equipa: garante que um trabalho tem link (para enviar o orçamento).
+CREATE OR REPLACE FUNCTION wp_ensure_token(p_id bigint) RETURNS text
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_token text;
+BEGIN
+    UPDATE jobs SET public_token = coalesce(public_token, wp_new_token()) WHERE id = p_id RETURNING public_token INTO v_token;
+    IF v_token IS NULL THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
+    RETURN v_token;
+END $$;
+
+-- Equipa: aplica o pedido preenchido ao trabalho (contactos, notas, linhas por preencher, ficheiros) e passa a «Em orçamento».
+CREATE OR REPLACE FUNCTION wp_apply_request(p_id bigint, p_today date) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE
+    j jobs; r jsonb; c jsonb; v_cat text; v_label text; v_pos int := 0; v_notes text := ''; v_has_design boolean := false; f jsonb; v_phone text;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE id = p_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
+    IF j.request IS NULL THEN RAISE EXCEPTION 'O cliente ainda não enviou o pedido.'; END IF;
+    r := j.request;
+    v_phone := wp_fmt_phone(nullif(r ->> 'phone', ''));
+    UPDATE clients SET email = coalesce(nullif(email, ''), nullif(r ->> 'email', '')), phone = coalesce(nullif(phone, ''), v_phone)
+    WHERE id = j.client_id;
+    IF coalesce(r ->> 'name', '') <> '' AND NOT EXISTS (SELECT 1 FROM contacts k WHERE k.client_id = j.client_id AND lower(coalesce(k.email, '')) = lower(coalesce(r ->> 'email', ''))) THEN
+        INSERT INTO contacts (client_id, name, email, phone, is_primary)
+        VALUES (j.client_id, r ->> 'name', nullif(r ->> 'email', ''), v_phone, NOT EXISTS (SELECT 1 FROM contacts k WHERE k.client_id = j.client_id AND k.is_primary));
+    END IF;
+    DELETE FROM job_items WHERE job_id = p_id;
+    FOR c IN SELECT * FROM jsonb_array_elements(coalesce(r -> 'cats', '[]'::jsonb)) LOOP
+        v_label := c ->> 'label';
+        v_cat := CASE c ->> 'key' WHEN 'design' THEN 'design' WHEN 'foto' THEN 'outro' WHEN 'redes' THEN 'outro' WHEN 'outro' THEN 'outro' ELSE 'impressao' END;
+        IF v_cat = 'design' THEN v_has_design := true; END IF;
+        INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, vat_rate, category)
+        VALUES (p_id, v_pos, v_label,
+                nullif(concat_ws(' · ', nullif(c ->> 'format', ''), nullif(c ->> 'size', '')), ''),
+                CASE WHEN (c ->> 'qty') ~ '^[0-9]{1,7}([.][0-9]+)?$' THEN (c ->> 'qty')::numeric ELSE 1 END, 0, 0, v_cat);
+        v_pos := v_pos + 1;
+    END LOOP;
+    IF coalesce(r ->> 'art', '') = 'design' AND NOT v_has_design THEN
+        INSERT INTO job_items (job_id, position, description, quantity, unit_price_cents, vat_rate, category) VALUES (p_id, v_pos, 'Design gráfico', 1, 0, 0, 'design');
+    END IF;
+    v_notes := 'Pedido do cliente: ' || coalesce(nullif(r ->> 'details', ''), '(sem detalhes)') ||
+               CASE WHEN coalesce(r ->> 'art', '') = 'design' THEN E'\nPrecisa de design.' WHEN coalesce(r ->> 'art', '') = 'tenho' THEN E'\nTem arte final.' ELSE '' END ||
+               CASE WHEN coalesce(r ->> 'whatsapp', 'false') = 'true' THEN E'\nTem WhatsApp.' ELSE '' END;
+    FOR f IN SELECT * FROM jsonb_array_elements(coalesce(r -> 'files', '[]'::jsonb)) LOOP
+        IF NOT EXISTS (SELECT 1 FROM files WHERE storage_path = f ->> 'path' AND job_id = p_id) THEN
+            INSERT INTO files (client_id, job_id, name, kind, storage_path, version, approved)
+            VALUES (j.client_id, p_id, f ->> 'name', CASE WHEN r ->> 'art' = 'tenho' THEN 'arte final' ELSE 'briefing' END, f ->> 'path', 1, false);
+        END IF;
+    END LOOP;
+    UPDATE jobs SET status = 'Em orçamento', quoted_on = p_today,
+           due_date = coalesce(due_date, nullif(r ->> 'due_date', '')::date),
+           notes = CASE WHEN coalesce(btrim(notes), '') = '' THEN v_notes ELSE v_notes || E'\n\n' || notes END
+    WHERE id = p_id;
+END $$;
+
+-- Equipa: renovar a validade de um orçamento (o cliente pediu atualização).
+CREATE OR REPLACE FUNCTION wp_renew_quote(p_id bigint, p_today date) RETURNS void
+LANGUAGE sql SET search_path = public AS $$
+    UPDATE jobs SET quoted_on = p_today, quote_update_requested = false WHERE id = p_id;
+$$;
+
+-- Sino
+CREATE OR REPLACE FUNCTION wp_list_notifications() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT jsonb_build_object(
+        'unread', (SELECT count(*) FROM notifications WHERE NOT is_read),
+        'items', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.created_at DESC, x.id DESC), '[]'::jsonb)
+                  FROM (SELECT n.*, j.reference FROM notifications n LEFT JOIN jobs j ON j.id = n.job_id
+                        ORDER BY n.created_at DESC, n.id DESC LIMIT 40) x));
+$$;
+CREATE OR REPLACE FUNCTION wp_read_notifications() RETURNS void
+LANGUAGE sql SET search_path = public AS $$
+    UPDATE notifications SET is_read = true WHERE NOT is_read;
+$$;
+
+-- Definições privadas da app (endereço da função de email, segredo, endereço da app). Sem acesso para o público.
+CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value text NOT NULL);
+
+-- Regista a notificação (sino) e, nos avisos importantes, pede o envio de email a info@ (se estiver configurado).
+-- O email nunca bloqueia nada: qualquer falha é ignorada.
+CREATE OR REPLACE FUNCTION wp_notify(p_kind text, p_job bigint, p_title text, p_body text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_url text; v_sec text; v_app text;
+BEGIN
+    INSERT INTO notifications (kind, job_id, title, body) VALUES (p_kind, p_job, p_title, p_body);
+    IF p_kind IN ('pedido', 'orcamento_aprovado', 'orcamento_recusado', 'orcamento_atualizar') THEN
+        BEGIN
+            SELECT value INTO v_url FROM app_settings WHERE key = 'email_fn_url';
+            SELECT value INTO v_sec FROM app_settings WHERE key = 'email_secret';
+            SELECT value INTO v_app FROM app_settings WHERE key = 'app_url';
+            IF v_url IS NOT NULL AND v_sec IS NOT NULL THEN
+                EXECUTE 'SELECT net.http_post(url := $1, headers := $2, body := $3)'
+                USING v_url, jsonb_build_object('Content-Type', 'application/json', 'x-wp-secret', v_sec),
+                      jsonb_build_object('mode', 'internal', 'title', p_title, 'body', coalesce(p_body, ''), 'link', coalesce(v_app, ''));
+            END IF;
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+    END IF;
+END $$;
+
+-- ---- funções PÚBLICAS (chamadas sem sessão, pelas páginas pedido.html e orcamento.html) ----
+-- Só mostram/alteram o trabalho a que o token pertence. SECURITY DEFINER: correm com permissões do dono.
+
+CREATE OR REPLACE FUNCTION wp_public_request(p_token text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32;
+    IF NOT FOUND THEN RETURN jsonb_build_object('state', 'invalid'); END IF;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    IF j.link_opened_at IS NULL THEN
+        UPDATE jobs SET link_opened_at = now() WHERE id = j.id;
+        PERFORM wp_notify('link_aberto', j.id, 'Link aberto · #' || j.reference || ' ' || c);
+    END IF;
+    RETURN jsonb_build_object('state', CASE WHEN j.request_at IS NOT NULL THEN 'submitted' WHEN j.status <> 'Pedido recebido' THEN 'closed' ELSE 'open' END,
+                              'reference', j.reference, 'client_name', c);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_public_submit(p_token text, p_data jsonb) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; v_files jsonb := '[]'::jsonb; f jsonb; n int := 0;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
+    IF j.request_at IS NOT NULL OR j.status <> 'Pedido recebido' THEN RAISE EXCEPTION 'Este pedido já foi enviado.'; END IF;
+    IF coalesce(btrim(p_data ->> 'email'), '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido.'; END IF;
+    IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indique um telemóvel válido.'; END IF;
+    IF jsonb_array_length(coalesce(p_data -> 'cats', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escolha pelo menos uma opção em «O que precisa?».'; END IF;
+    FOR f IN SELECT * FROM jsonb_array_elements(coalesce(p_data -> 'files', '[]'::jsonb)) LOOP
+        n := n + 1;
+        IF n > 8 THEN EXIT; END IF;
+        IF (f ->> 'path') LIKE 'pedidos/' || p_token || '/%' THEN
+            v_files := v_files || jsonb_build_array(jsonb_build_object('path', f ->> 'path', 'name', left(f ->> 'name', 200)));
+        END IF;
+    END LOOP;
+    UPDATE jobs SET request_at = now(),
+        request = jsonb_build_object('name', left(p_data ->> 'name', 200), 'email', left(btrim(p_data ->> 'email'), 200), 'phone', left(p_data ->> 'phone', 40),
+                                     'whatsapp', coalesce((p_data ->> 'whatsapp')::boolean, false), 'cats', p_data -> 'cats',
+                                     'details', left(p_data ->> 'details', 4000), 'due_date', nullif(p_data ->> 'due_date', ''),
+                                     'art', p_data ->> 'art', 'files', v_files)
+    WHERE id = j.id;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    PERFORM wp_notify('pedido', j.id, 'Novo pedido · #' || j.reference || ' ' || c, 'O cliente preencheu o pedido.' || E'\n' || coalesce(nullif(p_data ->> 'name', ''), c) || ' · ' || btrim(p_data ->> 'email') || ' · ' || (p_data ->> 'phone') || CASE WHEN nullif(p_data ->> 'due_date', '') IS NOT NULL THEN E'\nPrazo pretendido: ' || to_char((p_data ->> 'due_date')::date, 'DD/MM/YYYY') ELSE '' END);
+    RETURN jsonb_build_object('ok', true, 'reference', j.reference);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_public_quote(p_token text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date; v_valid date; v_state text;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32;
+    IF NOT FOUND THEN RETURN jsonb_build_object('state', 'invalid'); END IF;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    v_state := CASE WHEN j.status = 'Em orçamento' THEN 'open'
+                    WHEN j.quote_answer = 'recusado' OR j.status = 'Cancelado' THEN 'declined'
+                    WHEN j.status IN ('Pedido recebido') THEN 'pending'
+                    ELSE 'approved' END;
+    IF v_state <> 'open' THEN
+        RETURN jsonb_build_object('state', v_state, 'reference', j.reference, 'client_name', c, 'update_requested', j.quote_update_requested);
+    END IF;
+    v_valid := wp_add_business_days(coalesce(j.quoted_on, v_today), 7);
+    IF j.quote_opened_at IS NULL THEN
+        UPDATE jobs SET quote_opened_at = now() WHERE id = j.id;
+        PERFORM wp_notify('orcamento_aberto', j.id, 'Orçamento aberto · #' || j.reference || ' ' || c);
+    END IF;
+    RETURN jsonb_build_object('state', 'open', 'reference', j.reference, 'client_name', c,
+        'quoted_on', j.quoted_on, 'valid_until', v_valid, 'expired', v_today > v_valid, 'due_date', j.due_date,
+        'update_requested', j.quote_update_requested,
+        'lines', (SELECT coalesce(jsonb_agg(jsonb_build_object('description', i.description, 'specs', i.specs, 'quantity', i.quantity,
+                       'unit_price_cents', i.unit_price_cents, 'vat_rate', i.vat_rate) ORDER BY i.position, i.id), '[]'::jsonb)
+                  FROM job_items i WHERE i.job_id = j.id));
+END $$;
+
+-- Tempo de leitura (a página avisa de tempos a tempos enquanto está aberta).
+CREATE OR REPLACE FUNCTION wp_public_ping(p_token text, p_seconds integer) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+    UPDATE jobs SET quote_read_seconds = greatest(quote_read_seconds, least(coalesce(p_seconds, 0), 7200))
+    WHERE public_token = p_token AND length(p_token) >= 32 AND status = 'Em orçamento';
+$$;
+
+CREATE OR REPLACE FUNCTION wp_public_answer(p_token text, p_action text, p_due date DEFAULT NULL) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date; v_valid date;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
+    IF p_action NOT IN ('aprovar', 'recusar', 'atualizar') THEN RAISE EXCEPTION 'Ação inválida.'; END IF;
+    IF j.status <> 'Em orçamento' THEN RAISE EXCEPTION 'Este orçamento já foi respondido.'; END IF;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    v_valid := wp_add_business_days(coalesce(j.quoted_on, v_today), 7);
+    IF p_action = 'atualizar' THEN
+        UPDATE jobs SET quote_update_requested = true WHERE id = j.id;
+        PERFORM wp_notify('orcamento_atualizar', j.id, 'Pedido de atualização do orçamento · #' || j.reference || ' ' || c);
+        RETURN jsonb_build_object('state', 'open', 'update_requested', true);
+    END IF;
+    IF v_today > v_valid THEN RAISE EXCEPTION 'Este orçamento já expirou. Peça uma atualização.'; END IF;
+    IF p_action = 'aprovar' THEN
+        UPDATE jobs SET status = 'Adjudicado', quote_answer = 'aprovado', client_due_proposal = p_due, quote_update_requested = false WHERE id = j.id;
+        PERFORM wp_notify('orcamento_aprovado', j.id, 'Orçamento aprovado · #' || j.reference || ' ' || c,
+                          CASE WHEN p_due IS NOT NULL AND p_due IS DISTINCT FROM j.due_date THEN 'O cliente prefere o prazo ' || to_char(p_due, 'DD/MM/YYYY') || '.' ELSE 'Passou a Adjudicado.' END);
+        RETURN jsonb_build_object('state', 'approved');
+    END IF;
+    UPDATE jobs SET status = 'Cancelado', quote_answer = 'recusado' WHERE id = j.id;
+    PERFORM wp_notify('orcamento_recusado', j.id, 'Orçamento recusado · #' || j.reference || ' ' || c, 'O trabalho passou a Cancelado.');
+    RETURN jsonb_build_object('state', 'declined');
+END $$;
+
+
 -- 4. SEGURANÇA -------------------------------------------------------------------------
 -- Só quem está autenticado E autorizado (wp_is_member) lê ou escreve. O resto da internet não vê nada.
 
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
+ALTER TABLE app_settings ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON app_settings FROM anon, authenticated;     -- segredos: só as funções (SECURITY DEFINER) leem
 REVOKE ALL ON team_members FROM authenticated;          -- a lista de autorizados só é lida pela função
 
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
+-- Páginas públicas (pedido.html / orcamento.html): só estas funções, e só com o token certo.
+GRANT USAGE ON SCHEMA public TO anon;
+GRANT EXECUTE ON FUNCTION wp_public_request(text), wp_public_submit(text, jsonb), wp_public_quote(text),
+                          wp_public_ping(text, integer), wp_public_answer(text, text, date) TO anon;
 
 DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['meta','team_members','users','clients','contacts','suppliers','catalog_items',
-                             'jobs','job_items','tasks','files','events','rolls','vinyls','tapes'] LOOP
+                             'jobs','job_items','tasks','files','events','rolls','vinyls','tapes','notifications'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS wp_team_only ON %I', t);
         IF t <> 'team_members' THEN   -- team_members fica sem política: ninguém a lê diretamente
@@ -986,3 +1280,8 @@ DROP POLICY IF EXISTS wp_files_team_only ON storage.objects;
 CREATE POLICY wp_files_team_only ON storage.objects FOR ALL TO authenticated
     USING (bucket_id = 'whiteprints-files' AND (SELECT public.wp_is_member()))
     WITH CHECK (bucket_id = 'whiteprints-files' AND (SELECT public.wp_is_member()));
+
+-- Clientes sem sessão só podem ENVIAR ficheiros do pedido (pasta pedidos/…); não conseguem ver nem apagar nada.
+DROP POLICY IF EXISTS wp_files_public_upload ON storage.objects;
+CREATE POLICY wp_files_public_upload ON storage.objects FOR INSERT TO anon
+    WITH CHECK (bucket_id = 'whiteprints-files' AND name LIKE 'pedidos/%');

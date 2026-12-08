@@ -9,6 +9,49 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 ---
 
 
+## FASE 2b · email automático (8 dez. 2026)
+**O que faz:** (1) no «Enviar orçamento…» / «Enviar pedido…» há agora **Enviar email agora** (revê a mensagem e carrega; segue de `encomendas@whiteprints.pt`, com resposta para `info@whiteprints.pt` e assinatura André Preguiça ou Marina Carvalho, conforme quem está a usar a app). Continuam os botões Copiar, WhatsApp e Abrir no email. (2) Novo pedido, orçamento aprovado/recusado e pedido de atualização geram **um email para info@whiteprints.pt**. O sino ficou flutuante (preto e branco, canto superior direito). Saiu o campo «Responsável» do trabalho. A caixa «Detalhes do pedido» do cliente ficou maior.
+
+**Ativar o email (uma vez, ≈ 15 min, sem Terminal):**
+1. **Resend:** em resend.com → API Keys → crie uma chave («Sending access») e copie-a.
+2. **Supabase → Edge Functions → Deploy a new function → Via Editor**; nome exato `send-email`; apague o código de exemplo e cole o conteúdo de `supabase_functions/send-email/index.ts`; Deploy. Depois, em **Edge Functions → send-email → Details**, desligue **«Verify JWT with legacy secret»** (a função faz a sua própria verificação).
+3. **Supabase → Edge Functions → Secrets:** acrescente `RESEND_API_KEY` = a chave do passo 1, e `WP_SECRET` = uma palavra-passe longa inventada por si (copie-a, vai precisar dela no passo 5).
+4. **Supabase → Database → Extensions:** ative **pg_net**.
+5. **SQL Editor:** corra o `supabase_setup.sql` (como sempre) e depois isto, com os seus valores:
+```
+insert into app_settings(key,value) values
+ ('email_fn_url','https://SEU-PROJETO.supabase.co/functions/v1/send-email'),
+ ('email_secret','A-MESMA-WP_SECRET-DO-PASSO-3'),
+ ('app_url','https://app.whiteprints.pt/')
+on conflict (key) do update set value = excluded.value;
+```
+(O endereço do projeto está em Project Settings → API → Project URL. Se ainda não tiver `app.whiteprints.pt`, ponha o endereço atual da app.)
+6. Teste: crie um pedido, abra o link e preencha-o → deve chegar um email a info@. Depois envie um orçamento a si próprio com «Enviar email agora».
+
+Se algo não estiver configurado, a app não bloqueia: o aviso aparece no sino e a janela de envio sugere «Abrir no email» ou «WhatsApp». **Não testado:** a função com o Resend real (só a parte da app e da base de dados foi testada com simulação).
+
+---
+
+## FASE 2 · pedidos e orçamentos por link (8 dez. 2026) — LER A SEGUIR À FASE 1
+**Como atualizar (nesta ordem):**
+1. **Cópia de segurança** dos dados no Supabase (Database → Backups) e dos ficheiros atuais do GitHub.
+2. No Supabase → **SQL Editor**, cole todo o `supabase_setup.sql` e carregue em Run (pode repetir sem problema).
+3. No Supabase → **Storage** → bucket `whiteprints-files` → definir **limite de tamanho por ficheiro** (ex.: 25 MB), porque os clientes passam a poder enviar ficheiros.
+4. No GitHub, substitua os ficheiros pelos desta pasta, **sem tocar** em `config.js`, `index.html`, manifest, `assets`, `icons`, `vendor` nem no ficheiro `CNAME`. Ficheiros novos: `pedido.html`, `orcamento.html`, `publico.css`, `app/publico.js`.
+
+**O que há de novo**
+- **+ Pedido ao cliente** (Trabalhos): cria um trabalho «Pedido recebido» e um link único, de uso único, para o cliente preencher (email e telemóvel obrigatórios, «tem WhatsApp», uma ou mais categorias, medidas opcionais, detalhes, prazo pretendido, arte final ou «preciso de design»). Há uma mensagem pronta com botões Copiar / WhatsApp / Email.
+- Quando o cliente preenche, o trabalho mostra «preenchido». **Aplicar e passar a Em orçamento** copia os dados para o cliente e cria as linhas (a preço 0 para preencher).
+- **Orçamento por link:** «Enviar orçamento…» dá a mensagem com o link. O cliente aprova (→ Adjudicado), recusa (→ Cancelado) ou propõe um prazo. Validade de 7 dias úteis; depois disso «Aprovar» desaparece e surge «Pedir atualização do orçamento» (no trabalho: «Renovar validade (hoje)»).
+- **Sino 🔔** no topo: link aberto, orçamento aberto, novo pedido, orçamento aceite/recusado, pedido de atualização, tempo de leitura.
+- Ainda **não há email automático** (fica para a Fase 3, com Resend): por agora usa-se a mensagem pronta.
+
+**Endereço próprio (recomendado)** para os links não mostrarem o nome do GitHub: no domínio whiteprints.pt crie um registo **CNAME** `app` → `<utilizador>.github.io`; no GitHub → Settings → Pages → **Custom domain** = `app.whiteprints.pt` e ative **Enforce HTTPS**. Nunca apague o ficheiro `CNAME` do repositório.
+
+**Testado:** fluxo completo em base de dados e browser de teste (pedido, sino, aplicar, orçamento, aprovar, expirado, segurança do acesso anónimo, migração repetida). **Não testado:** Supabase real, GitHub Pages, iPhone, upload real para o Storage, subdomínio.
+
+---
+
 ## FASE 1 · simplificação (8 dez. 2026) — LER PRIMEIRO
 Esta secção **substitui** o que as secções mais antigas abaixo dizem sobre orçamentos, avenças, provas, fases, prioridade, custos/margens e fornecedores nas linhas.
 - **Estados** de um trabalho: Pedido recebido → Em orçamento → Adjudicado → Em criação → **Em prova** → Em produção → Completo → Entregue, e **Cancelado** (reabre só para «Em orçamento»). «Em criação» só existe se há uma linha de Design; «Em produção» só se há alguma linha que não seja Design; «Em prova» pode saltar-se («Saltar para…»). Anda-se um passo de cada vez. Stand-by continua a ser à parte.

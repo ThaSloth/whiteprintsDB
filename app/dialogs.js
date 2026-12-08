@@ -282,10 +282,19 @@ function sendDialog({ title, text, subject, email, phone }) {
       h("div", { class: "modal-foot" }, btn("Fechar", () => close()), h("div", { class: "spacer" }),
         btn("Copiar", copy),
         digits ? btn("WhatsApp", () => window.open(`https://wa.me/${digits}?text=${encodeURIComponent(ta.value)}`, "_blank")) : null,
-        email ? btn("Abrir no email", () => { location.href = `mailto:${email}?subject=${encodeURIComponent(subj.value)}&body=${encodeURIComponent(ta.value)}`; }, "primary") : null));
+        email ? btn("Abrir no email", () => { location.href = `mailto:${email}?subject=${encodeURIComponent(subj.value)}&body=${encodeURIComponent(ta.value)}`; }) : null,
+        email ? btn("Enviar email agora", async (ev) => {
+          const b = ev && ev.currentTarget; if (b) b.disabled = true;
+          try {
+            const { data, error } = await sb.functions.invoke("send-email", { body: { mode: "client", to: email, subject: subj.value, text: ta.value } });
+            if (error || (data && data.error)) throw new Error((data && data.error) || error.message);
+            toast("Email enviado a " + email + "."); close();
+          } catch (e) { if (b) b.disabled = false; await inform("Não foi possível enviar", "O email não seguiu (" + (e.message || e) + "). Pode usar «Abrir no email», «WhatsApp» ou «Copiar»."); }
+        }, "primary") : null));
   } });
 }
-const mySign = () => `${S.me ? S.me.name : ""}\nwhiteprints`;
+const FULL_NAMES = { "André": "André Preguiça", "Marina": "Marina Carvalho" };
+const mySign = () => `${S.me ? (FULL_NAMES[S.me.name] || S.me.name) : ""}\nwhiteprints`;
 const requestMessage = (url) => `Olá,\n\nPara prepararmos o seu orçamento, pedimos que preencha este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
 const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nSegue o orçamento #${job.reference}, no valor de ${eur(total)}, válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}:\n${url}\n\nPode aprová-lo ou recusá-lo diretamente na página.\n\nCumprimentos,\n${mySign()}`;
 
@@ -516,7 +525,7 @@ async function showJob({ jobId, clientId }) {
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Cliente *"), F.client),
           h("label", { class: "field" }, h("span", { class: "lab" }, "Prazo de entrega"), F.due),
-          h("label", { class: "field" }, h("span", { class: "lab" }, "Responsável"), F.owner)),
+          ),
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
       renderHead(); renderTabs();

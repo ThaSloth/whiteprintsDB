@@ -8,7 +8,7 @@ let bellCount = 0, bellBtn = null;
 async function refreshBell() {
   if (!bellBtn) return;
   try { const n = await API.notifications(); bellCount = Number(n.unread) || 0; bellBtn._data = n; } catch { return; }
-  bellBtn.textContent = "🔔" + (bellCount ? ` ${bellCount}` : "");
+  const cnt = bellBtn.querySelector(".bell-n"); cnt.textContent = bellCount > 99 ? "99+" : String(bellCount); cnt.hidden = !bellCount;
   bellBtn.classList.toggle("has", bellCount > 0);
   bellBtn.title = bellCount ? `${bellCount} notificação(ões) por ler` : "Notificações";
 }
@@ -61,6 +61,7 @@ function showSetup() {
 
 /* ---------- início de sessão ---------- */
 function showLogin(message) {
+  if (bellBtn) { bellBtn.remove(); bellBtn = null; }
   const email = h("input", { type: "email", autocomplete: "username", required: true, value: storeGet("wp_last_email") || "" });
   const pass = h("input", { type: "password", autocomplete: "current-password", required: true });
   const err = h("p", { class: "danger", hidden: !message }, message || "");
@@ -105,6 +106,7 @@ async function enter(session) {
   showApp();
 }
 function pickMe() {
+  if (bellBtn) { bellBtn.remove(); bellBtn = null; }
   screen(h("h1", { class: "serif" }, "Quem está a usar?"), h("p", { class: "muted" }, "Serve para mostrar as suas tarefas e marcar quem faz o quê. Pode trocar a qualquer momento."),
     h("div", { class: "pick" }, S.users.map((u) => btn(u.name, () => { S.me = u; storeSet("wp_me:" + S.email, String(u.id)); showApp(); }, "primary"))));
 }
@@ -121,8 +123,10 @@ function showApp() {
       h("button", { type: "button", class: "ghost", onclick: pickMe }, "Trocar de pessoa"),
       h("button", { type: "button", class: "ghost", onclick: exportBackup }, "Cópia de segurança"),
       h("button", { type: "button", class: "ghost", onclick: logout }, "Terminar sessão")));
-  bellBtn = h("button", { type: "button", class: "bell-btn", "aria-label": "Notificações", onclick: openBell }, "🔔");
-  nav.querySelector(".top").append(bellBtn);
+  if (bellBtn && bellBtn.isConnected) bellBtn.remove();
+  bellBtn = h("button", { type: "button", class: "bell-btn", "aria-label": "Notificações", onclick: openBell });
+  bellBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z"/><path d="M10 21h4"/></svg><span class="bell-n" hidden>0</span>';
+  document.body.append(bellBtn);
   app.append(h("div", { class: "shell" }, nav, h("main", { id: "view" })));
   refreshBell(); setInterval(() => { if (S.me && document.visibilityState === "visible") refreshBell(); }, 60000);
   if (!shellBuilt) {
