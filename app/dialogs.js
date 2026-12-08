@@ -270,52 +270,96 @@ async function repeatJobDialog(job) {
 }
 
 /* ---------- enviar uma mensagem ao cliente (preparada e editável; sem envio automático) ---------- */
-function sendDialog({ title, text, subject, email, phone }) {
+async function emailClient(to, subject, text) {
+  try {
+    const { data, error } = await sb.functions.invoke("send-email", { body: { mode: "client", to, subject, text } });
+    if (error) {
+      let detail = error.message || String(error);
+      try { const r = error.context; if (r && typeof r.text === "function") { const t = await r.text(); let j = null; try { j = JSON.parse(t); } catch { /* texto simples */ }
+        detail = `${r.status}: ${(j && (j.error || j.message || j.msg)) || t || detail}`; } } catch { /* mantém a mensagem genérica */ }
+      return { ok: false, error: detail };
+    }
+    if (data && data.error) return { ok: false, error: String(data.error) };
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message || String(e) }; }
+}
+function sendDialog({ title, text, subject, email, phone, note }) {
   return openModal({ title, body: (close) => {
     const ta = h("textarea", { rows: 10, value: text }), subj = h("input", { type: "text", value: subject || "" });
     const digits = String(phone || "").replace(/\D/g, "");
     const copy = async () => { try { await navigator.clipboard.writeText(ta.value); toast("Mensagem copiada."); } catch { ta.select(); toast("Selecione e copie (Ctrl/Cmd+C)."); } };
     return h("div", { class: "modal-body" },
-      h("p", { class: "muted" }, "Reveja a mensagem antes de enviar. Pode editá-la à vontade."),
+      h("p", { class: note ? "" : "muted" }, note || "Reveja a mensagem antes de enviar. Pode editá-la à vontade."),
       subject != null ? h("label", { class: "field block" }, h("span", { class: "lab" }, "Assunto"), subj) : null,
       h("label", { class: "field block" }, h("span", { class: "lab" }, "Mensagem"), ta),
       h("div", { class: "modal-foot" }, btn("Fechar", () => close()), h("div", { class: "spacer" }),
         btn("Copiar", copy),
         digits ? btn("WhatsApp", () => window.open(`https://wa.me/${digits}?text=${encodeURIComponent(ta.value)}`, "_blank")) : null,
         email ? btn("Abrir no email", () => { location.href = `mailto:${email}?subject=${encodeURIComponent(subj.value)}&body=${encodeURIComponent(ta.value)}`; }) : null,
-        email ? btn("Enviar email agora", async (ev) => {
+        email ? btn(note ? "Reenviar email" : "Enviar email agora", async (ev) => {
           const b = ev && ev.currentTarget; if (b) b.disabled = true;
-          try {
-            const { data, error } = await sb.functions.invoke("send-email", { body: { mode: "client", to: email, subject: subj.value, text: ta.value } });
-            if (error || (data && data.error)) throw new Error((data && data.error) || error.message);
-            toast("Email enviado a " + email + "."); close();
-          } catch (e) { if (b) b.disabled = false; await inform("Não foi possível enviar", "O email não seguiu (" + (e.message || e) + "). Pode usar «Abrir no email», «WhatsApp» ou «Copiar»."); }
+          const r = await emailClient(email, subj.value, ta.value);
+          if (r.ok) { toast("Email enviado a " + email + "."); close(); return; }
+          if (b) b.disabled = false;
+          await inform("Não foi possível enviar", "O email não seguiu (" + r.error + "). Pode usar «Abrir no email», «WhatsApp» ou «Copiar».");
         }, "primary") : null));
   } });
 }
 const FULL_NAMES = { "André": "André Preguiça", "Marina": "Marina Carvalho" };
+const senderName = () => (S.me ? (FULL_NAMES[S.me.name] || S.me.name) : null);
 const mySign = () => `${S.me ? (FULL_NAMES[S.me.name] || S.me.name) : ""}\nwhiteprints`;
-const requestMessage = (url) => `Olá,\n\nPara prepararmos o seu orçamento, pedimos que preencha este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
+const requestMessage = (url, name) => `Olá${name ? " " + name : ""},\n\nPara prepararmos o seu orçamento, pedimos que preencha este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
 const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nSegue o orçamento #${job.reference}, no valor de ${eur(total)}, válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}:\n${url}\n\nPode aprová-lo ou recusá-lo diretamente na página.\n\nCumprimentos,\n${mySign()}`;
 
 /* Novo pedido para o cliente preencher: cria o trabalho («Pedido recebido») e o link. */
 async function newRequestDialog() {
   const clients = await API.clients();
   const vals = await formDialog({
-    title: "Novo pedido para o cliente", ok: "Criar link", values: {},
-    intro: "Cria um trabalho «Pedido recebido» e um link único para o cliente preencher (só pode ser usado uma vez). Escolha um cliente existente ou escreva o nome de um novo.",
+    title: "Novo pedido para o cliente", ok: "Criar e enviar link", values: {},
+    intro: "Cria um trabalho «Pedido recebido» e um link único para o cliente preencher (só pode ser usado uma vez). Se o cliente tiver email, o link segue logo por email.",
     fields: [{ key: "client_id", label: "Cliente existente", type: "select", none: "— cliente novo —", options: clientOptions(clients) },
-      { key: "name", label: "Nome do cliente novo" }],
-    validate: (v) => (!v.client_id && !v.name ? "Escolha um cliente ou escreva o nome de um novo." : null),
+      { key: "name", label: "Nome do cliente novo" }, { key: "email", label: "Email do cliente novo" }],
+    validate: (v) => {
+      if (!v.client_id && !v.name) return "Escolha um cliente ou escreva o nome de um novo.";
+      if (!v.client_id && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(v.email || "").trim())) return "Indique o email do cliente novo.";
+      return null;
+    },
   });
   if (!vals) return null;
-  const r = await run(() => API.newRequest(vals.client_id, vals.name));
+  const r = await run(() => API.newRequest(vals.client_id, vals.name, vals.email && vals.email.trim()));
   if (!r.ok) return null;
-  const c = clients.find((x) => x.id === vals.client_id) || {};
-  await sendDialog({ title: `Pedido #${r.value.reference} criado`, text: requestMessage(publicUrl("pedido", r.value.token)),
-    subject: "O seu pedido — whiteprints", email: c.email, phone: c.phone });
+  const known = clients.find((x) => x.id === vals.client_id);
+  const c = known || { name: vals.name, email: vals.email && vals.email.trim() };
+  const text = requestMessage(publicUrl("pedido", r.value.token), c.name), subject = "O seu pedido — whiteprints";
+  let note = null;
+  if (c.email) {
+    const sent = await emailClient(c.email, subject, text);
+    note = sent.ok ? `Enviámos o link por email a ${c.email}. Pode também enviá-lo por WhatsApp ou copiá-lo.`
+                   : `O email para ${c.email} não seguiu (${sent.error}). Pode reenviar, ou usar WhatsApp / Copiar.`;
+  }
+  await sendDialog({ title: `Pedido #${r.value.reference} criado`, text, subject, email: c.email, phone: c.phone, note });
   return r.value.id;
 }
+
+/* Propor uma data de entrega ao cliente (envia email com a proposta). */
+async function proposeDeliveryDialog(job) {
+  const vals = await formDialog({
+    title: `Propor entrega · ${orderNo(job.reference)}`, ok: "Propor e avisar o cliente", wide: false,
+    intro: "O cliente recebe um email com esta data e pode confirmar, propor outra ou pedir que o contactemos.",
+    values: { day: nextBusinessDay(todayISO()), period: "manha" },
+    fields: [{ key: "day", label: "Dia", type: "date" }, { key: "period", label: "Período", type: "select", options: [{ label: "Manhã (9h–13h)", value: "manha" }, { label: "Tarde (14h–18h)", value: "tarde" }] }],
+    validate: (v) => (!v.day ? "Escolha o dia." : null),
+  });
+  if (!vals) return false;
+  const g = await run(() => API.deliveryGrid(vals.day, 1));
+  const slot = g.ok && g.value[0] && g.value[0][vals.period];
+  if (slot && (slot.blocked || slot.used >= 2 || !g.value[0].business) &&
+      !(await confirmDialog("Período ocupado", slot.blocked ? "Esse período está bloqueado (ou não é dia útil). Propor mesmo assim?" : `Esse período já tem ${slot.used} entrega(s)/evento(s). Propor mesmo assim?`, { yes: "Propor mesmo assim", no: "Escolher outro" }))) return false;
+  const r = await run(() => API.deliveryPropose(job.id, vals.day, vals.period));
+  if (r.ok) toast("Proposta enviada ao cliente.");
+  return r.ok;
+}
+const nextBusinessDay = (iso) => addBusinessDays(iso, 1);
 
 /* ---------- janela de um trabalho ---------- */
 async function openJob({ jobId, clientId } = {}) {
@@ -379,6 +423,7 @@ async function showJob({ jobId, clientId }) {
       const origin = h("p", { class: "muted" });
       const banner = h("div", { class: "pay-banner", hidden: true });
       const reqBar = h("div", { class: "req-bar", hidden: true });
+      const delBar = h("div", { class: "del-bar", hidden: true });
       const holdBar = h("div", { class: "hold-bar", hidden: true });
       const tabsBar = h("div", { class: "tabs" });
       const tabBody = h("div", { class: "tab-body" });
@@ -406,7 +451,7 @@ async function showJob({ jobId, clientId }) {
         if (job.delivered_on) bits.push(`Entregue em ${fmtDateFull(job.delivered_on)}`);
         origin.textContent = bits.join(" · ");
         origin.hidden = !bits.length;
-        renderReq();
+        renderReq(); renderDelivery();
         clear(banner); banner.hidden = true;
         const pi = payInfo(job, grossNow());
         if (pi) {
@@ -424,7 +469,7 @@ async function showJob({ jobId, clientId }) {
         const rows = [];
         const copyLink = async (page) => { const t = job.public_token || (await run(() => API.ensureToken(job.id))).value; if (!t) return; job.public_token = t;
           try { await navigator.clipboard.writeText(publicUrl(page, t)); toast("Link copiado."); } catch { await inform("Link", publicUrl(page, t)); } };
-        const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t)), subject: "O seu pedido — whiteprints", email: client.email, phone: client.phone }); };
+        const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t), client.name), subject: "O seu pedido — whiteprints", email: client.email, phone: client.phone }); };
         if (job.status === "Pedido recebido") {
           if (!job.request) {
             rows.push(h("div", { class: "grow" }, h("b", {}, "À espera do cliente"), h("div", { class: "muted" }, job.link_opened_at ? `O cliente abriu o link a ${fmtDateFull(isoOfTimestamp(job.link_opened_at))} mas ainda não enviou o pedido.` : "O cliente ainda não abriu o link.")),
@@ -456,6 +501,32 @@ async function showJob({ jobId, clientId }) {
         }
         if (rows.length) { reqBar.hidden = false; rows.forEach((x) => reqBar.append(h("div", { class: "req-row" }, x))); }
       }
+      async function renderDelivery() {
+        clear(delBar); delBar.hidden = true;
+        if (!job || !["Completo", "Entregue"].includes(job.status)) return;
+        const r = await run(() => API.jobDeliveries(job.id)); if (!r.ok) return;
+        const list = r.value, rows = [];
+        const when = (d) => `${fmtDateFull(d.day)} · ${d.period === "manha" ? "manhã (9h–13h)" : "tarde (14h–18h)"}`;
+        const redo = async (fn, msg) => { if ((await run(fn)).ok) { if (msg) toast(msg); await renderDelivery(); await reloadEventsSilently(); } };
+        list.forEach((d) => {
+          if (d.status === "pending") rows.push(h("div", { class: "del-row" }, h("div", { class: "grow" }, h("b", {}, d.replaces ? "O cliente pede para reagendar a entrega" : "Entrega pedida pelo cliente"),
+              h("div", {}, when(d)), h("div", { class: "muted" }, `Esse período tem ${d.used}/2${d.contact_requested ? " · o cliente pediu para ser contactado" : ""}`)),
+            btn("Aprovar", () => redo(() => API.deliveryDecide(d.id, "aprovar"), "Entrega aprovada. O cliente foi avisado."), "primary"),
+            btn("Propor outra data", async () => { if (await proposeDeliveryDialog(job)) await renderDelivery(); }),
+            btn("Recusar", () => redo(() => API.deliveryDecide(d.id, "recusar"), "Recusada. O cliente foi avisado."))));
+          else if (d.status === "proposed") rows.push(h("div", { class: "del-row" }, h("div", { class: "grow" }, h("b", {}, "Proposta enviada ao cliente"), h("div", {}, when(d)),
+              h("div", { class: "muted" }, d.contact_requested ? "O cliente pediu para ser contactado." : "À espera da resposta do cliente.")),
+            btn("Propor outra", async () => { if (await proposeDeliveryDialog(job)) await renderDelivery(); })));
+          else if (d.status === "confirmed") rows.push(h("div", { class: "del-row" }, h("div", { class: "grow" }, h("b", {}, "Entrega confirmada"), h("div", {}, when(d))),
+            btn("Cancelar entrega", async () => { if (await confirmDialog("Cancelar entrega", "O cliente recebe um email a avisar e a pedir nova data.", { yes: "Cancelar entrega", no: "Voltar", danger: true })) await redo(() => API.deliveryCancel(job.id), "Entrega cancelada. O cliente foi avisado."); })));
+        });
+        if (!list.length && job.status === "Completo") rows.push(h("div", { class: "del-row" }, h("div", { class: "grow" }, h("b", {}, "Sem entrega marcada"),
+            h("div", { class: "muted" }, job.ready_notified_at ? "O aviso «pronto» já foi enviado ao cliente." : "O cliente ainda não foi avisado de que está pronto.")),
+          btn("Propor data…", async () => { if (await proposeDeliveryDialog(job)) await renderDelivery(); }, "primary"),
+          btn(job.ready_notified_at ? "Reenviar aviso" : "Enviar aviso «pronto»", async () => { if ((await run(() => API.resendReady(job.id))).ok) { toast("Aviso enviado ao cliente."); } })));
+        rows.forEach((x) => delBar.append(x)); delBar.hidden = !rows.length;
+      }
+      const reloadEventsSilently = async () => { try { refresh(); } catch { /* ignora */ } };
       async function reload() {
         const r = await run(() => API.job(job.id));
         if (r.ok) { job = r.value; renderHead(); renderTabs(); }
@@ -467,7 +538,11 @@ async function showJob({ jobId, clientId }) {
       async function setStatus(target) { if ((await run(() => API.setJobStatus(job.id, target))).ok) { await reload(); return true; } return false; }
       async function move(target) {
         if (target === "Entregue" && !(await confirmDialog("Marcar como entregue", "Confirma que o trabalho já foi entregue ao cliente?", { yes: "Entregue" }))) return;
-        await setStatus(target);
+        if (!(await setStatus(target))) return;
+        if (target === "Completo" && job.due_date && job.due_date <= addDaysISO(todayISO(), 1)) {
+          toast("O prazo é muito próximo: escolha a data de entrega para propor ao cliente.");
+          await proposeDeliveryDialog(job); await renderDelivery();
+        }
       }
       async function cancelJob() {
         if (await confirmDialog("Cancelar trabalho", "O trabalho fica «Cancelado» (guardado, mas fora das listas em curso e dos números do Hoje). Podes reabri-lo mais tarde.", { yes: "Cancelar trabalho", no: "Voltar", danger: true }))
@@ -529,7 +604,7 @@ async function showJob({ jobId, clientId }) {
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
       renderHead(); renderTabs();
-      return h("div", { class: "modal-body" }, head, origin, holdBar, banner, reqBar, grid,
+      return h("div", { class: "modal-body" }, head, origin, holdBar, banner, reqBar, delBar, grid,
         h("label", { class: "field block" }, h("span", { class: "lab" }, "Notas"), F.notes),
         tabsBar, tabBody, err,
         h("div", { class: "modal-foot" },

@@ -353,9 +353,20 @@ details.calc-details summary{cursor:pointer;font-weight:600}
 
 
 
-.bell-btn{position:fixed;top:14px;right:14px;z-index:30;width:42px;height:42px;border-radius:50%;background:#1d1d1b;border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 8px #0003;padding:0}
+.bell-btn{position:fixed;bottom:16px;right:16px;z-index:30;width:42px;height:42px;border-radius:50%;background:#1d1d1b;border:0;display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:0 2px 8px #0003;padding:0}
 .bell-btn svg{width:22px;height:22px;fill:none;stroke:#fff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .bell-btn .bell-n{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;border-radius:9px;background:#fff;color:#1d1d1b;border:2px solid #1d1d1b;font:600 11px/14px inherit;display:flex;align-items:center;justify-content:center;padding:0 4px;box-sizing:border-box}
 .bell-btn .bell-n[hidden]{display:none}
-@media (max-width:700px){.bell-btn{top:10px;right:10px;width:38px;height:38px}}
+@media (max-width:700px){.bell-btn{bottom:12px;right:12px;width:40px;height:40px}}
 .bell-item .muted{white-space:pre-line}
+
+.k-bloqueio{background:#f3dcd8;color:#8a2f22}
+.blk-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+.blk-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.blk-day{border:1px solid var(--line);border-radius:10px;padding:6px;background:var(--surface);display:flex;flex-direction:column;gap:4px;font-size:12px}
+.blk-day.off{background:#f1efe9;color:#aaa;min-height:54px}
+.blk-slot{border:1px solid var(--line);border-radius:7px;background:#fff;padding:5px 2px;font:inherit;font-size:11.5px;cursor:pointer}
+.blk-slot.on{background:#1d1d1b;color:#fff;border-color:#1d1d1b}.blk-slot:disabled{opacity:.7;cursor:default}
+@media (max-width:700px){.blk-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.del-bar{display:flex;flex-direction:column;gap:8px;margin:10px 0}
+.del-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:#f6f3e8}

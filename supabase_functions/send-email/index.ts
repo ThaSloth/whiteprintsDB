@@ -1,5 +1,6 @@
 // Função de email da whiteprints (Supabase Edge Function) — envia através do Resend.
-// Dois modos:
+// Três modos:
+//  0) "system_client": chamada pela base de dados (x-wp-secret) → avisos automáticos ao cliente (produção, pronto, entrega…).
 //  1) "client": chamada pela app com a sessão do André/Marina → envia ao cliente (com resposta para info@).
 //  2) "internal": chamada pela base de dados (x-wp-secret) → aviso para info@whiteprints.pt.
 // Segredos necessários (Supabase → Edge Functions → Secrets): RESEND_API_KEY, WP_SECRET.
@@ -21,7 +22,7 @@ function layout(innerHtml: string, footer: string) {
 // Texto simples → HTML: parágrafos, e cada link vira botão.
 function textToHtml(text: string) {
   return esc(text).split(/\n{2,}/).map((p) => "<p style=\"margin:0 0 14px\">" + p.replace(/\n/g, "<br>").replace(/(https?:\/\/[^\s<]+)/g, (u) =>
-    `</p><p style="margin:0 0 14px"><a href="${u}" style="display:inline-block;background:#1d1d1b;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none">Abrir</a></p><p style="margin:0 0 14px">`) + "</p>").join("").replace(/<p style="margin:0 0 14px"><\/p>/g, "");
+    `</p><p style="margin:0 0 14px"><a href="${u}" style="display:inline-block;background:#1d1d1b;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none">${/entrega\.html/.test(u) ? "Escolher / ver entrega" : /orcamento\.html/.test(u) ? "Ver orçamento" : /pedido\.html/.test(u) ? "Preencher pedido" : "Abrir"}</a></p><p style="margin:0 0 14px">`) + "</p>").join("").replace(/<p style="margin:0 0 14px"><\/p>/g, "");
 }
 async function resend(payload: Record<string, unknown>) {
   const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });
@@ -38,6 +39,14 @@ Deno.serve(async (req) => {
       await resend({ from: FROM, to: [INTERNAL_TO], subject: String(b.title).slice(0, 200),
         html: layout(`<p style="margin:0 0 6px"><b>${esc(String(b.title))}</b></p><p style="margin:0">${esc(String(b.body || "")).replace(/\n/g, "<br>")}</p>${link}`, "Aviso automático da app whiteprints"),
         text: `${b.title}\n${b.body || ""}\n${b.link || ""}` });
+      return json({ ok: true });
+    }
+    if (b.mode === "system_client") {
+      if (!Deno.env.get("WP_SECRET") || req.headers.get("x-wp-secret") !== Deno.env.get("WP_SECRET")) return json({ error: "não autorizado" }, 401);
+      const to = String(b.to || "").trim();
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) return json({ error: "email inválido" }, 400);
+      await resend({ from: FROM, to: [to], reply_to: REPLY_TO, subject: String(b.subject || "whiteprints").slice(0, 200),
+        html: layout(textToHtml(String(b.text || "")), "whiteprints · Silves · www.whiteprints.pt"), text: String(b.text || "") });
       return json({ ok: true });
     }
     if (b.mode === "client") {

@@ -29,7 +29,7 @@ async function pubStart(page) {
   sb = window.supabase.createClient(c.SUPABASE_URL.trim(), c.SUPABASE_ANON_KEY.trim(), { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   const t = pubToken();
   if (t.length < 32) return pubMsg("Link inválido", "Este link não está completo. Peça-nos um novo, por favor.");
-  try { if (page === "pedido") await pedidoPage(t); else await orcamentoPage(t); }
+  try { if (page === "pedido") await pedidoPage(t); else if (page === "entrega") await entregaPage(t); else await orcamentoPage(t); }
   catch (e) { pubMsg("Ocorreu um erro", friendly(e)); }
 }
 
@@ -96,7 +96,7 @@ async function pedidoPage(t) {
   go.addEventListener("click", async () => {
     err.hidden = true;
     if (!chosen.size) return showErr("Escolha pelo menos uma opção em «O que precisa?».");
-    if (!email.value.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim())) return showErr("Indique um email válido.");
+    if (!info.has_email && (!email.value.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim()))) return showErr("Indique um email válido.");
     const ph = fmtPhone(phone.value);
     if (!ph) return showErr("Indique um telemóvel válido (por exemplo 912 345 678).");
     for (const c of PUB_CATS.filter((x) => chosen.has(x.key))) {
@@ -129,7 +129,7 @@ async function pedidoPage(t) {
       h("div", { class: "g", style: { marginTop: "12px" } }, field("Para quando precisa?", due, "full"))),
     h("div", { class: "sec" }, h("h2", {}, "Arte final"), artChips, upBox),
     h("div", { class: "sec" }, h("h2", {}, "Os seus contactos"), h("div", { class: "g", style: { marginTop: "10px" } },
-      field("Nome", name, "full"), field("Email *", email), field("Telemóvel *", phone)),
+      field("Nome", name, "full"), info.has_email ? null : field("Email *", email), field("Telemóvel *", phone)),
       h("label", { class: "chk" }, wa, "Tenho WhatsApp neste número")),
     err, go, h("p", { class: "note" }, "Este link só pode ser usado uma vez."));
 }
@@ -172,4 +172,65 @@ async function orcamentoPage(t) {
   setInterval(() => { if (document.visibilityState === "visible") secs += 5; }, 5000);
   setInterval(() => { if (secs > 0) rpc("wp_public_ping", { p_token: t, p_seconds: secs }).catch(() => {}); }, 15000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && secs > 0) rpc("wp_public_ping", { p_token: t, p_seconds: secs }).catch(() => {}); });
+}
+
+
+/* ---------- entrega ---------- */
+const PERIODS = { manha: "Manhã · 9h–13h", tarde: "Tarde · 14h–18h" };
+const periodText = (p) => (p === "manha" ? "de manhã (9h–13h)" : "à tarde (14h–18h)");
+const dayText = (iso) => { const d = new Date(iso + "T12:00:00"); const w = d.toLocaleDateString("pt-PT", { weekday: "long" }); return `${w.charAt(0).toUpperCase() + w.slice(1)}, ${d.getDate()} ${d.toLocaleDateString("pt-PT", { month: "short" }).replace(".", "")}`; };
+async function entregaPage(t, picking = false) {
+  const q = await rpc("wp_public_delivery", { p_token: t });
+  if (q.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou já não está ativo. Fale connosco, por favor.");
+  if (q.state === "not_ready") return pubMsg(`Pedido #${q.reference}`, "Ainda estamos a trabalhar no seu pedido. Avisamos por email assim que estiver pronto, para combinar a entrega.");
+  if (q.state === "done") return pubMsg("Pedido entregue", `O pedido #${q.reference} já foi entregue. Obrigado!`);
+  const err = h("div", { class: "err", hidden: true });
+  const showErr = (m) => { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: "nearest" }); };
+  const answer = async (action, doneText) => {
+    err.hidden = true;
+    try { await rpc("wp_public_delivery_answer", { p_token: t, p_action: action }); if (doneText) { pubMsg("Obrigado", doneText); } else await entregaPage(t); }
+    catch (e) { showErr(friendly(e)); }
+  };
+  const box = (tag, line, extra) => h("div", { class: "sec" }, h("span", { class: "pill" }, tag), h("h2", { style: { marginTop: "10px" } }, line), extra || null);
+  const parts = [h("h1", {}, `O seu pedido #${q.reference} está pronto`)];
+  const cur = q.current, prop = q.proposal, pend = q.pending;
+  if (cur) {
+    parts.push(box("Entrega confirmada", `${dayText(cur.day)} · ${periodText(cur.period)}`,
+      cur.can_change
+        ? h("div", { class: "act", style: { marginTop: "10px" } },
+            h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Cancelar esta entrega?")) answer("cancelar", "A entrega foi cancelada. Pode voltar a escolher uma data neste mesmo link quando quiser."); } }, "Cancelar entrega"),
+            h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Reagendar"))
+        : h("p", { class: "h", style: { marginTop: "8px" } }, "Faltam menos de 24 h: para alterar, fale connosco por favor.")));
+  }
+  if (pend) parts.push(box("A aguardar confirmação", `${dayText(pend.day)} · ${periodText(pend.period)}`, h("p", { class: "h", style: { marginTop: "8px" } }, "Recebemos o seu pedido e confirmamos por email assim que possível.")));
+  if (prop && !pend && !picking) {
+    parts.push(box("Propomos", `${dayText(prop.day)} · ${periodText(prop.period)}`, h("div", {},
+      h("button", { type: "button", class: "go", onclick: () => answer("confirmar") }, "Confirmar esta data"),
+      h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Proponho outra data"),
+      h("button", { type: "button", class: "go ghost", onclick: () => answer("contactar", "Perfeito, entramos em contacto consigo em breve.") }, "Prefiro ser contactado"))));
+  }
+  const showPicker = picking || (!cur && !pend && !prop);
+  if (showPicker) {
+    let sel = null, shown = 8;
+    const go = h("button", { type: "button", class: "go", disabled: true }, "Escolha um período");
+    const host = h("div", {});
+    const draw = () => {
+      clear(host);
+      q.slots.slice(0, shown).forEach((d) => host.append(h("div", { class: "day" }, h("b", {}, dayText(d.day)), h("div", { class: "sl" },
+        ["manha", "tarde"].map((p) => h("button", { type: "button", class: "slot" + (sel && sel.day === d.day && sel.period === p ? " on" : ""), disabled: !d[p],
+          onclick: () => { sel = { day: d.day, period: p }; go.disabled = false; go.textContent = `Pedir entrega · ${dayText(d.day)}, ${p === "manha" ? "manhã" : "tarde"}`; draw(); } }, PERIODS[p]))))));
+      if (shown < q.slots.length) host.append(h("button", { type: "button", class: "more", onclick: () => { shown += 8; draw(); } }, "Ver mais dias ▾"));
+    };
+    go.addEventListener("click", async () => {
+      if (!sel) return; err.hidden = true; go.disabled = true;
+      try { await rpc("wp_public_delivery_book", { p_token: t, p_day: sel.day, p_period: sel.period }); await entregaPage(t); }
+      catch (e) { showErr(friendly(e)); go.disabled = false; }
+    });
+    draw();
+    parts.push(h("div", { class: "sec" }, h("h2", {}, picking ? "Escolha outra data" : "Quando quer receber?"),
+      h("p", { class: "h" }, "Entregamos em mão, em dias úteis. Períodos riscados já não estão disponíveis."), host), go);
+    if (picking) parts.push(h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t) }, "Voltar"));
+  }
+  parts.push(err, h("p", { class: "note" }, "whiteprints · Silves · info@whiteprints.pt"));
+  pubShell("Entrega #" + q.reference, `Pedido #${q.reference}`, ...parts);
 }

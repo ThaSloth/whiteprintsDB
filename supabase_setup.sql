@@ -905,12 +905,13 @@ END $$;
 --  · «Em criação» só existe se o trabalho tem uma linha de Design; «Em produção» só se tem alguma linha que não seja Design;
 --  · «Em prova» pode saltar-se; anda-se sempre UM passo; «Cancelado» a partir de qualquer estado menos Entregue
 --    (e um cancelado só volta a «Em orçamento»).
-CREATE OR REPLACE FUNCTION wp_set_job_status(p_id bigint, p_status text, p_today date) RETURNS void
+DROP FUNCTION IF EXISTS wp_set_job_status(bigint, text, date);
+CREATE OR REPLACE FUNCTION wp_set_job_status(p_id bigint, p_status text, p_today date, p_sender text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE
     v_cur text; v_hold boolean;
     v_n integer; v_design boolean; v_other boolean;
-    v_full text[]; v_core text[]; v_a integer; v_b integer; v_ok boolean;
+    v_full text[]; v_core text[]; v_a integer; v_b integer; v_ok boolean; v_due date; v_prod timestamptz; v_ready timestamptz;
 BEGIN
     SELECT status, on_hold INTO v_cur, v_hold FROM jobs WHERE id = p_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
@@ -946,6 +947,22 @@ BEGIN
            ready_on = CASE WHEN p_status IN ('Completo', 'Entregue') THEN coalesce(ready_on, p_today) ELSE NULL END,
            quoted_on = CASE WHEN p_status = 'Em orçamento' AND (v_cur = 'Cancelado' OR quoted_on IS NULL) THEN p_today ELSE quoted_on END
     WHERE id = p_id;
+
+    -- Fase 3: avisos automáticos ao cliente (uma só vez cada) e limpeza das entregas
+    SELECT due_date, production_notified_at, ready_notified_at INTO v_due, v_prod, v_ready FROM jobs WHERE id = p_id;
+    IF p_status = 'Em produção' AND v_prod IS NULL THEN
+        PERFORM wp_job_email(p_id, 'producao', p_sender);
+        UPDATE jobs SET production_notified_at = now() WHERE id = p_id;
+    ELSIF p_status = 'Completo' AND v_ready IS NULL AND (v_due IS NULL OR v_due > p_today + 1) THEN
+        PERFORM wp_job_email(p_id, 'pronto', p_sender);   -- prazo próximo/sem prazo: a equipa propõe a data (ver wp_delivery_propose)
+        UPDATE jobs SET ready_notified_at = now() WHERE id = p_id;
+    ELSIF p_status = 'Entregue' THEN
+        DELETE FROM events WHERE delivery_id IN (SELECT id FROM deliveries WHERE job_id = p_id AND status IN ('pending','proposed'));
+        UPDATE deliveries SET status = CASE WHEN status = 'confirmed' THEN 'done' ELSE 'cancelled' END, updated_at = now()
+         WHERE job_id = p_id AND status IN ('pending','confirmed','proposed');
+    ELSIF p_status IN ('Cancelado','Em orçamento') THEN
+        PERFORM wp_drop_deliveries(p_id);
+    END IF;
 END $$;
 
 -- Marcar como pago (botão rápido)
@@ -1017,13 +1034,15 @@ LANGUAGE sql VOLATILE SET search_path = public AS $$
 $$;
 
 -- Equipa: cria um pedido para enviar ao cliente (cliente existente ou novo só com o nome).
-CREATE OR REPLACE FUNCTION wp_new_request(p_client bigint, p_new_name text, p_today date) RETURNS jsonb
+DROP FUNCTION IF EXISTS wp_new_request(bigint, text, date);
+CREATE OR REPLACE FUNCTION wp_new_request(p_client bigint, p_new_name text, p_new_email text, p_today date) RETURNS jsonb
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_client bigint := p_client; v_id bigint; v_ref text; v_token text;
 BEGIN
     IF v_client IS NULL THEN
         IF coalesce(btrim(p_new_name), '') = '' THEN RAISE EXCEPTION 'Indique o cliente.'; END IF;
-        INSERT INTO clients (name, status) VALUES (btrim(p_new_name), 'lead') RETURNING id INTO v_client;
+        IF coalesce(btrim(p_new_email), '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido para o cliente novo.'; END IF;
+        INSERT INTO clients (name, email, status) VALUES (btrim(p_new_name), btrim(p_new_email), 'lead') RETURNING id INTO v_client;
     END IF;
     v_token := wp_new_token();
     INSERT INTO jobs (reference, client_id, category, status, public_token)
@@ -1117,7 +1136,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_url text; v_sec text; v_app text;
 BEGIN
     INSERT INTO notifications (kind, job_id, title, body) VALUES (p_kind, p_job, p_title, p_body);
-    IF p_kind IN ('pedido', 'orcamento_aprovado', 'orcamento_recusado', 'orcamento_atualizar') THEN
+    IF p_kind IN ('pedido', 'orcamento_aprovado', 'orcamento_recusado', 'orcamento_atualizar', 'entrega_pedida', 'entrega_reagendada', 'entrega_cancelada', 'entrega_confirmada', 'entrega_contactar') THEN
         BEGIN
             SELECT value INTO v_url FROM app_settings WHERE key = 'email_fn_url';
             SELECT value INTO v_sec FROM app_settings WHERE key = 'email_secret';
@@ -1137,27 +1156,28 @@ END $$;
 
 CREATE OR REPLACE FUNCTION wp_public_request(p_token text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE j jobs; c text;
+DECLARE j jobs; c text; v_has boolean;
 BEGIN
     SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32;
     IF NOT FOUND THEN RETURN jsonb_build_object('state', 'invalid'); END IF;
-    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    SELECT name, coalesce(btrim(email), '') <> '' INTO c, v_has FROM clients WHERE id = j.client_id;
     IF j.link_opened_at IS NULL THEN
         UPDATE jobs SET link_opened_at = now() WHERE id = j.id;
         PERFORM wp_notify('link_aberto', j.id, 'Link aberto · #' || j.reference || ' ' || c);
     END IF;
     RETURN jsonb_build_object('state', CASE WHEN j.request_at IS NOT NULL THEN 'submitted' WHEN j.status <> 'Pedido recebido' THEN 'closed' ELSE 'open' END,
-                              'reference', j.reference, 'client_name', c);
+                              'reference', j.reference, 'client_name', c, 'has_email', coalesce(v_has, false));
 END $$;
 
 CREATE OR REPLACE FUNCTION wp_public_submit(p_token text, p_data jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE j jobs; c text; v_files jsonb := '[]'::jsonb; f jsonb; n int := 0;
+DECLARE j jobs; c text; v_email text; v_files jsonb := '[]'::jsonb; f jsonb; n int := 0;
 BEGIN
     SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
     IF j.request_at IS NOT NULL OR j.status <> 'Pedido recebido' THEN RAISE EXCEPTION 'Este pedido já foi enviado.'; END IF;
-    IF coalesce(btrim(p_data ->> 'email'), '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido.'; END IF;
+    SELECT coalesce(nullif(btrim(p_data ->> 'email'), ''), nullif(btrim(email), '')) INTO v_email FROM clients WHERE id = j.client_id;
+    IF coalesce(v_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido.'; END IF;
     IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indique um telemóvel válido.'; END IF;
     IF jsonb_array_length(coalesce(p_data -> 'cats', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escolha pelo menos uma opção em «O que precisa?».'; END IF;
     FOR f IN SELECT * FROM jsonb_array_elements(coalesce(p_data -> 'files', '[]'::jsonb)) LOOP
@@ -1168,13 +1188,13 @@ BEGIN
         END IF;
     END LOOP;
     UPDATE jobs SET request_at = now(),
-        request = jsonb_build_object('name', left(p_data ->> 'name', 200), 'email', left(btrim(p_data ->> 'email'), 200), 'phone', left(p_data ->> 'phone', 40),
+        request = jsonb_build_object('name', left(p_data ->> 'name', 200), 'email', left(v_email, 200), 'phone', left(p_data ->> 'phone', 40),
                                      'whatsapp', coalesce((p_data ->> 'whatsapp')::boolean, false), 'cats', p_data -> 'cats',
                                      'details', left(p_data ->> 'details', 4000), 'due_date', nullif(p_data ->> 'due_date', ''),
                                      'art', p_data ->> 'art', 'files', v_files)
     WHERE id = j.id;
     SELECT name INTO c FROM clients WHERE id = j.client_id;
-    PERFORM wp_notify('pedido', j.id, 'Novo pedido · #' || j.reference || ' ' || c, 'O cliente preencheu o pedido.' || E'\n' || coalesce(nullif(p_data ->> 'name', ''), c) || ' · ' || btrim(p_data ->> 'email') || ' · ' || (p_data ->> 'phone') || CASE WHEN nullif(p_data ->> 'due_date', '') IS NOT NULL THEN E'\nPrazo pretendido: ' || to_char((p_data ->> 'due_date')::date, 'DD/MM/YYYY') ELSE '' END);
+    PERFORM wp_notify('pedido', j.id, 'Novo pedido · #' || j.reference || ' ' || c, 'O cliente preencheu o pedido.' || E'\n' || coalesce(nullif(p_data ->> 'name', ''), c) || ' · ' || v_email || ' · ' || (p_data ->> 'phone') || CASE WHEN nullif(p_data ->> 'due_date', '') IS NOT NULL THEN E'\nPrazo pretendido: ' || to_char((p_data ->> 'due_date')::date, 'DD/MM/YYYY') ELSE '' END);
     RETURN jsonb_build_object('ok', true, 'reference', j.reference);
 END $$;
 
@@ -1240,6 +1260,330 @@ BEGIN
 END $$;
 
 
+
+-- ======= FASE 3 · avisos automáticos e agendamento de entregas =======
+-- Tabelas / colunas
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS production_notified_at TIMESTAMPTZ;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ready_notified_at TIMESTAMPTZ;
+ALTER TABLE events ADD COLUMN IF NOT EXISTS delivery_id BIGINT;
+DO $$ BEGIN
+    ALTER TABLE events DROP CONSTRAINT IF EXISTS events_kind_check;
+    ALTER TABLE events ADD CONSTRAINT events_kind_check CHECK (kind IN ('reuniao','instalacao','visita','entrega','bloqueio','outro'));
+END $$;
+
+CREATE TABLE IF NOT EXISTS deliveries (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    job_id      BIGINT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    day         DATE NOT NULL,
+    period      TEXT NOT NULL CHECK (period IN ('manha','tarde')),
+    status      TEXT NOT NULL CHECK (status IN ('pending','confirmed','proposed','cancelled','declined','done')),
+    by_who      TEXT NOT NULL DEFAULT 'client' CHECK (by_who IN ('client','us')),
+    replaces    BIGINT,
+    contact_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS deliveries_slot_idx ON deliveries (day, period) WHERE status IN ('pending','confirmed','proposed');
+CREATE INDEX IF NOT EXISTS deliveries_job_idx ON deliveries (job_id);
+CREATE TABLE IF NOT EXISTS delivery_blocks (
+    day    DATE NOT NULL,
+    period TEXT NOT NULL CHECK (period IN ('manha','tarde')),
+    PRIMARY KEY (day, period)
+);
+
+-- Auxiliares de texto e horários
+CREATE OR REPLACE FUNCTION wp_fmt_day(p_day date) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = public AS $$
+    SELECT (ARRAY['dom','seg','ter','qua','qui','sex','sáb'])[extract(dow FROM p_day)::int + 1] || ', ' || extract(day FROM p_day)::int || ' '
+           || (ARRAY['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'])[extract(month FROM p_day)::int];
+$$;
+CREATE OR REPLACE FUNCTION wp_period_label(p_period text) RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = public AS $$
+    SELECT CASE p_period WHEN 'manha' THEN 'de manhã (9h–13h)' ELSE 'à tarde (14h–18h)' END;
+$$;
+CREATE OR REPLACE FUNCTION wp_period_start(p_day date, p_period text) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT (p_day + CASE p_period WHEN 'manha' THEN time '09:00' ELSE time '14:00' END) AT TIME ZONE 'Europe/Lisbon';
+$$;
+
+-- Quantas entregas/eventos ocupam um período (os eventos da Agenda ligados a entregas não contam duas vezes).
+CREATE OR REPLACE FUNCTION wp_slot_used(p_day date, p_period text) RETURNS integer
+LANGUAGE plpgsql STABLE SET search_path = public AS $$
+DECLARE v_ps time := CASE p_period WHEN 'manha' THEN time '09:00' ELSE time '14:00' END;
+        v_pe time := CASE p_period WHEN 'manha' THEN time '13:00' ELSE time '18:00' END; v_n integer;
+BEGIN
+    SELECT (SELECT count(*) FROM deliveries WHERE day = p_day AND period = p_period AND status IN ('pending','confirmed','proposed'))
+         + (SELECT count(*) FROM events e
+             WHERE e.delivery_id IS NULL AND e.kind <> 'bloqueio'
+               AND p_day BETWEEN e.start_on AND coalesce(e.end_on, e.start_on)
+               AND (e.start_time IS NULL
+                    OR (coalesce(CASE WHEN p_day = e.start_on THEN e.start_time END, time '00:00') < v_pe
+                        AND coalesce(CASE WHEN p_day = coalesce(e.end_on, e.start_on) THEN coalesce(e.end_time, e.start_time + interval '1 hour') END, time '23:59:59') > v_ps)))
+      INTO v_n;
+    RETURN v_n;
+END $$;
+
+-- Bloqueado à mão, ou por um evento «Bloqueia entregas».
+CREATE OR REPLACE FUNCTION wp_slot_blocked(p_day date, p_period text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path = public AS $$
+DECLARE v_ps time := CASE p_period WHEN 'manha' THEN time '09:00' ELSE time '14:00' END;
+        v_pe time := CASE p_period WHEN 'manha' THEN time '13:00' ELSE time '18:00' END;
+BEGIN
+    RETURN EXISTS (SELECT 1 FROM delivery_blocks WHERE day = p_day AND period = p_period)
+        OR EXISTS (SELECT 1 FROM events e WHERE e.kind = 'bloqueio'
+               AND p_day BETWEEN e.start_on AND coalesce(e.end_on, e.start_on)
+               AND (e.start_time IS NULL
+                    OR (coalesce(CASE WHEN p_day = e.start_on THEN e.start_time END, time '00:00') < v_pe
+                        AND coalesce(CASE WHEN p_day = coalesce(e.end_on, e.start_on) THEN coalesce(e.end_time, e.start_time + interval '1 hour') END, time '23:59:59') > v_ps)));
+END $$;
+
+-- Regras para o cliente poder escolher: dia útil a partir do dia útil seguinte, ≥ 12 h de margem, não bloqueado, máx. 2 por período.
+CREATE OR REPLACE FUNCTION wp_slot_ok(p_day date, p_period text) RETURNS boolean
+LANGUAGE plpgsql STABLE SET search_path = public AS $$
+DECLARE v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date;
+BEGIN
+    RETURN wp_is_business_day(p_day) AND p_day > v_today
+       AND wp_period_start(p_day, p_period) - now() >= interval '12 hours'
+       AND NOT wp_slot_blocked(p_day, p_period)
+       AND wp_slot_used(p_day, p_period) < 2;
+END $$;
+
+-- Pedido de envio de email a um cliente (função de email). Nunca bloqueia: falhas ignoradas.
+CREATE OR REPLACE FUNCTION wp_email_client(p_to text, p_subject text, p_text text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_url text; v_sec text;
+BEGIN
+    IF coalesce(btrim(p_to), '') = '' THEN RETURN; END IF;
+    BEGIN
+        SELECT value INTO v_url FROM app_settings WHERE key = 'email_fn_url';
+        SELECT value INTO v_sec FROM app_settings WHERE key = 'email_secret';
+        IF v_url IS NOT NULL AND v_sec IS NOT NULL THEN
+            EXECUTE 'SELECT net.http_post(url := $1, headers := $2, body := $3)'
+            USING v_url, jsonb_build_object('Content-Type', 'application/json', 'x-wp-secret', v_sec),
+                  jsonb_build_object('mode', 'system_client', 'to', p_to, 'subject', p_subject, 'text', p_text);
+        END IF;
+    EXCEPTION WHEN OTHERS THEN NULL;
+    END;
+END $$;
+
+-- Mensagens ao cliente (todas as automáticas saem daqui). p_kind: producao | pronto | proposta | confirmada | recusada | cancelada_nos
+CREATE OR REPLACE FUNCTION wp_job_email(p_job bigint, p_kind text, p_sender text DEFAULT NULL, p_day date DEFAULT NULL, p_period text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c clients; v_app text; v_link text; v_sub text; v_txt text; v_sign text; v_ref text;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE id = p_job; IF NOT FOUND THEN RETURN; END IF;
+    SELECT * INTO c FROM clients WHERE id = j.client_id;
+    IF coalesce(btrim(c.email), '') = '' THEN RETURN; END IF;
+    SELECT value INTO v_app FROM app_settings WHERE key = 'app_url';
+    IF v_app IS NULL THEN RETURN; END IF;
+    v_link := rtrim(v_app, '/') || '/entrega.html?t=' || j.public_token;
+    v_sign := coalesce(nullif(btrim(p_sender), ''), 'A equipa') || E'\nwhiteprints';
+    v_ref := '#' || j.reference;
+    IF p_kind = 'producao' THEN
+        v_sub := 'O seu pedido ' || v_ref || ' está em produção';
+        v_txt := 'Olá ' || c.name || E',\n\nBoas notícias: o seu pedido ' || v_ref || E' já está em produção. Assim que estiver pronto, avisamos para combinar a entrega.\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'pronto' THEN
+        v_sub := 'O seu pedido ' || v_ref || ' está pronto — escolha a entrega';
+        v_txt := 'Olá ' || c.name || E',\n\nO seu pedido ' || v_ref || E' está pronto. Escolha o dia e o período que lhe convêm para a entrega (em mão, em dias úteis, de manhã das 9h às 13h ou à tarde das 14h às 18h):\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'proposta' THEN
+        v_sub := 'O seu pedido ' || v_ref || ' está pronto — proposta de entrega';
+        v_txt := 'Olá ' || c.name || E',\n\nO seu pedido ' || v_ref || ' está pronto. Propomos entregá-lo em ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
+                 || E'. Pode confirmar, propor outra data ou pedir que o contactemos aqui:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'confirmada' THEN
+        v_sub := 'Entrega confirmada — pedido ' || v_ref;
+        v_txt := 'Olá ' || c.name || E',\n\nA entrega do pedido ' || v_ref || ' está confirmada para ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
+                 || E'. Se precisar de alterar ou cancelar (até 24 h antes), use este link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'recusada' THEN
+        v_sub := 'Pedido de entrega ' || v_ref || ' — escolha outra data';
+        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos a data que pediu para o pedido ' || v_ref || E'. Pode escolher outra neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'cancelada_nos' THEN
+        v_sub := 'Entrega do pedido ' || v_ref || ' cancelada — escolha nova data';
+        v_txt := 'Olá ' || c.name || E',\n\nTivemos de cancelar a entrega que estava marcada para o pedido ' || v_ref || E'. Pedimos desculpa. Pode escolher uma nova data neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSE RETURN; END IF;
+    PERFORM wp_email_client(c.email, v_sub, v_txt);
+END $$;
+
+-- Cancelar entregas ativas de um trabalho (e remover os eventos da Agenda)
+CREATE OR REPLACE FUNCTION wp_drop_deliveries(p_job bigint, p_new_status text DEFAULT 'cancelled') RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    DELETE FROM events WHERE delivery_id IN (SELECT id FROM deliveries WHERE job_id = p_job AND status IN ('pending','confirmed','proposed'));
+    UPDATE deliveries SET status = p_new_status, updated_at = now() WHERE job_id = p_job AND status IN ('pending','confirmed','proposed');
+END $$;
+
+-- Evento «Entrega» na Agenda, ligado à entrega confirmada
+CREATE OR REPLACE FUNCTION wp_delivery_event(p_delivery bigint) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE d deliveries; j jobs; c text;
+BEGIN
+    SELECT * INTO d FROM deliveries WHERE id = p_delivery; IF NOT FOUND THEN RETURN; END IF;
+    DELETE FROM events WHERE delivery_id = p_delivery;
+    SELECT * INTO j FROM jobs WHERE id = d.job_id; SELECT name INTO c FROM clients WHERE id = j.client_id;
+    INSERT INTO events (title, kind, start_on, start_time, end_time, client_id, job_id, delivery_id)
+    VALUES ('Entrega #' || j.reference || ' · ' || c, 'entrega', d.day,
+            CASE d.period WHEN 'manha' THEN time '09:00' ELSE time '14:00' END,
+            CASE d.period WHEN 'manha' THEN time '13:00' ELSE time '18:00' END, j.client_id, j.id, d.id);
+END $$;
+
+-- Equipa: grelha de ocupação (para a Agenda e para escolher datas)
+CREATE OR REPLACE FUNCTION wp_delivery_grid(p_from date, p_days integer) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = public AS $$
+DECLARE r jsonb := '[]'::jsonb; d date; p text; o jsonb;
+BEGIN
+    FOR d IN SELECT g::date FROM generate_series(p_from, p_from + greatest(least(p_days, 60), 1) - 1, interval '1 day') g LOOP
+        o := jsonb_build_object('day', d, 'business', wp_is_business_day(d));
+        FOREACH p IN ARRAY ARRAY['manha','tarde'] LOOP
+            o := o || jsonb_build_object(p, jsonb_build_object('used', wp_slot_used(d, p),
+                        'manual', EXISTS (SELECT 1 FROM delivery_blocks b WHERE b.day = d AND b.period = p),
+                        'blocked', wp_slot_blocked(d, p)));
+        END LOOP;
+        r := r || jsonb_build_array(o);
+    END LOOP;
+    RETURN r;
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_set_block(p_day date, p_period text, p_on boolean) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    IF p_on THEN INSERT INTO delivery_blocks (day, period) VALUES (p_day, p_period) ON CONFLICT DO NOTHING;
+    ELSE DELETE FROM delivery_blocks WHERE day = p_day AND period = p_period; END IF;
+END $$;
+
+-- Equipa: entregas de um trabalho
+CREATE OR REPLACE FUNCTION wp_job_deliveries(p_job bigint) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'day', d.day, 'period', d.period, 'status', d.status, 'by_who', d.by_who,
+             'replaces', d.replaces, 'contact_requested', d.contact_requested, 'used', wp_slot_used(d.day, d.period)) ORDER BY d.id), '[]'::jsonb)
+    FROM deliveries d WHERE d.job_id = p_job AND d.status IN ('pending','confirmed','proposed');
+$$;
+
+DROP FUNCTION IF EXISTS wp_delivery_decide(bigint, text, text);
+CREATE OR REPLACE FUNCTION wp_delivery_decide(p_id bigint, p_action text, p_sender text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE d deliveries; v_old deliveries;
+BEGIN
+    SELECT * INTO d FROM deliveries WHERE id = p_id FOR UPDATE;
+    IF NOT FOUND OR d.status <> 'pending' THEN RAISE EXCEPTION 'Este pedido de entrega já não está pendente.'; END IF;
+    IF p_action = 'aprovar' THEN
+        IF d.replaces IS NOT NULL THEN
+            DELETE FROM events WHERE delivery_id = d.replaces;
+            UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE id = d.replaces AND status IN ('confirmed','pending','proposed');
+        END IF;
+        UPDATE deliveries SET status = 'confirmed', updated_at = now() WHERE id = d.id;
+        PERFORM wp_delivery_event(d.id);
+        PERFORM wp_job_email(d.job_id, 'confirmada', p_sender, d.day, d.period);
+    ELSIF p_action = 'recusar' THEN
+        UPDATE deliveries SET status = 'declined', updated_at = now() WHERE id = d.id;
+        PERFORM wp_job_email(d.job_id, 'recusada', p_sender);
+    ELSE RAISE EXCEPTION 'Ação inválida.'; END IF;
+END $$;
+
+-- Equipa propõe uma data (ex.: prazo muito próximo, ou propor outra data ao pedido do cliente)
+CREATE OR REPLACE FUNCTION wp_delivery_propose(p_job bigint, p_day date, p_period text, p_sender text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_conf deliveries;
+BEGIN
+    IF p_period NOT IN ('manha','tarde') THEN RAISE EXCEPTION 'Período inválido.'; END IF;
+    IF NOT EXISTS (SELECT 1 FROM jobs WHERE id = p_job AND status = 'Completo') THEN RAISE EXCEPTION 'A entrega só se propõe a trabalhos «Completo».'; END IF;
+    UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE job_id = p_job AND status IN ('pending','proposed');
+    SELECT * INTO v_conf FROM deliveries WHERE job_id = p_job AND status = 'confirmed' LIMIT 1;
+    INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (p_job, p_day, p_period, 'proposed', 'us', v_conf.id);
+    UPDATE jobs SET ready_notified_at = coalesce(ready_notified_at, now()) WHERE id = p_job;
+    PERFORM wp_job_email(p_job, 'proposta', p_sender, p_day, p_period);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_delivery_cancel(p_job bigint, p_sender text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    PERFORM wp_drop_deliveries(p_job);
+    PERFORM wp_job_email(p_job, 'cancelada_nos', p_sender);
+END $$;
+
+-- Reenviar o aviso «pronto» (escolha da entrega pelo cliente)
+CREATE OR REPLACE FUNCTION wp_resend_ready(p_job bigint, p_sender text DEFAULT NULL) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    PERFORM wp_job_email(p_job, 'pronto', p_sender);
+    UPDATE jobs SET ready_notified_at = coalesce(ready_notified_at, now()) WHERE id = p_job;
+END $$;
+
+-- ---- funções PÚBLICAS (entrega.html) ----
+CREATE OR REPLACE FUNCTION wp_public_delivery(p_token text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; v_today date := (now() AT TIME ZONE 'Europe/Lisbon')::date; r jsonb := '[]'::jsonb; d date; o jsonb; p text; v_state text; v_cur jsonb; v_prop jsonb; v_pend jsonb;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32;
+    IF NOT FOUND THEN RETURN jsonb_build_object('state', 'invalid'); END IF;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    v_state := CASE WHEN j.status = 'Completo' THEN 'ready' WHEN j.status = 'Entregue' THEN 'done'
+                    WHEN j.status IN ('Adjudicado','Em criação','Em prova','Em produção') THEN 'not_ready' ELSE 'invalid' END;
+    IF v_state NOT IN ('ready') THEN RETURN jsonb_build_object('state', v_state, 'reference', j.reference, 'client_name', c); END IF;
+    SELECT jsonb_build_object('id', id, 'day', day, 'period', period, 'can_change', wp_period_start(day, period) - now() >= interval '24 hours') INTO v_cur
+      FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1;
+    SELECT jsonb_build_object('id', id, 'day', day, 'period', period) INTO v_prop FROM deliveries WHERE job_id = j.id AND status = 'proposed' ORDER BY id DESC LIMIT 1;
+    SELECT jsonb_build_object('id', id, 'day', day, 'period', period, 'replaces', replaces) INTO v_pend FROM deliveries WHERE job_id = j.id AND status = 'pending' ORDER BY id DESC LIMIT 1;
+    FOR d IN SELECT g::date FROM generate_series(v_today + 1, v_today + 35, interval '1 day') g LOOP
+        IF NOT wp_is_business_day(d) THEN CONTINUE; END IF;
+        r := r || jsonb_build_array(jsonb_build_object('day', d, 'manha', wp_slot_ok(d, 'manha'), 'tarde', wp_slot_ok(d, 'tarde')));
+    END LOOP;
+    RETURN jsonb_build_object('state', 'ready', 'reference', j.reference, 'client_name', c, 'current', v_cur, 'proposal', v_prop, 'pending', v_pend,
+                              'slots', r, 'due_date', j.due_date);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_public_delivery_book(p_token text, p_day date, p_period text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; v_conf deliveries; v_id bigint; v_kind text := 'entrega_pedida';
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
+    IF j.status <> 'Completo' THEN RAISE EXCEPTION 'Este pedido não está disponível para entrega neste momento.'; END IF;
+    IF p_period NOT IN ('manha','tarde') OR p_day IS NULL THEN RAISE EXCEPTION 'Escolha um dia e um período.'; END IF;
+    IF NOT wp_slot_ok(p_day, p_period) THEN RAISE EXCEPTION 'Esse período já não está disponível. Escolha outro, por favor.'; END IF;
+    SELECT * INTO v_conf FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1;
+    IF FOUND AND wp_period_start(v_conf.day, v_conf.period) - now() < interval '24 hours' THEN
+        RAISE EXCEPTION 'Já só é possível alterar a entrega até 24 h antes. Fale connosco, por favor.'; END IF;
+    UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE job_id = j.id AND status IN ('pending','proposed');
+    INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (j.id, p_day, p_period, 'pending', 'client', v_conf.id) RETURNING id INTO v_id;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    IF v_conf.id IS NOT NULL THEN v_kind := 'entrega_reagendada'; END IF;
+    PERFORM wp_notify(v_kind, j.id, CASE WHEN v_conf.id IS NULL THEN 'Pedido de entrega' ELSE 'Pedido para reagendar a entrega' END || ' · #' || j.reference || ' ' || c,
+                      wp_fmt_day(p_day) || ' ' || wp_period_label(p_period) || E'\nAprove ou proponha outra data na app.');
+    RETURN jsonb_build_object('ok', true);
+END $$;
+
+CREATE OR REPLACE FUNCTION wp_public_delivery_answer(p_token text, p_action text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE j jobs; c text; d deliveries;
+BEGIN
+    SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
+    IF j.status <> 'Completo' THEN RAISE EXCEPTION 'Este pedido não está disponível para entrega neste momento.'; END IF;
+    SELECT name INTO c FROM clients WHERE id = j.client_id;
+    IF p_action = 'confirmar' THEN
+        SELECT * INTO d FROM deliveries WHERE job_id = j.id AND status = 'proposed' ORDER BY id DESC LIMIT 1 FOR UPDATE;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Não há nenhuma data proposta para confirmar.'; END IF;
+        IF d.replaces IS NOT NULL THEN
+            DELETE FROM events WHERE delivery_id = d.replaces;
+            UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE id = d.replaces AND status = 'confirmed';
+        END IF;
+        UPDATE deliveries SET status = 'confirmed', updated_at = now() WHERE id = d.id;
+        PERFORM wp_delivery_event(d.id);
+        PERFORM wp_notify('entrega_confirmada', j.id, 'Entrega confirmada pelo cliente · #' || j.reference || ' ' || c, wp_fmt_day(d.day) || ' ' || wp_period_label(d.period));
+    ELSIF p_action = 'contactar' THEN
+        UPDATE deliveries SET contact_requested = TRUE, updated_at = now() WHERE job_id = j.id AND status IN ('proposed','pending');
+        PERFORM wp_notify('entrega_contactar', j.id, 'O cliente pede para ser contactado · #' || j.reference || ' ' || c, 'Quer combinar a entrega por contacto direto.');
+    ELSIF p_action = 'cancelar' THEN
+        SELECT * INTO d FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1 FOR UPDATE;
+        IF FOUND AND wp_period_start(d.day, d.period) - now() < interval '24 hours' THEN
+            RAISE EXCEPTION 'Já só é possível cancelar a entrega até 24 h antes. Fale connosco, por favor.'; END IF;
+        PERFORM wp_drop_deliveries(j.id);
+        PERFORM wp_notify('entrega_cancelada', j.id, 'Entrega cancelada pelo cliente · #' || j.reference || ' ' || c, 'O cliente cancelou a entrega.');
+    ELSE RAISE EXCEPTION 'Ação inválida.'; END IF;
+    RETURN jsonb_build_object('ok', true);
+END $$;
+
+
+
 -- 4. SEGURANÇA -------------------------------------------------------------------------
 -- Só quem está autenticado E autorizado (wp_is_member) lê ou escreve. O resto da internet não vê nada.
 
@@ -1256,12 +1600,13 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA public TO anon;
 GRANT EXECUTE ON FUNCTION wp_public_request(text), wp_public_submit(text, jsonb), wp_public_quote(text),
                           wp_public_ping(text, integer), wp_public_answer(text, text, date) TO anon;
+GRANT EXECUTE ON FUNCTION wp_public_delivery(text), wp_public_delivery_book(text, date, text), wp_public_delivery_answer(text, text) TO anon;
 
 DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY['meta','team_members','users','clients','contacts','suppliers','catalog_items',
-                             'jobs','job_items','tasks','files','events','rolls','vinyls','tapes','notifications'] LOOP
+                             'jobs','job_items','tasks','files','events','rolls','vinyls','tapes','notifications','deliveries','delivery_blocks'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS wp_team_only ON %I', t);
         IF t <> 'team_members' THEN   -- team_members fica sem política: ninguém a lê diretamente

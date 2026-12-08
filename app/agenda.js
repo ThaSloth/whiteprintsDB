@@ -5,7 +5,7 @@
    estão em Portugal, 14:00 é 14:00 em qualquer dispositivo.
    ============================================================================= */
 
-const EVENT_KINDS = ["reuniao", "instalacao", "visita", "entrega", "outro"];
+const EVENT_KINDS = ["reuniao", "instalacao", "visita", "entrega", "bloqueio", "outro"];
 const WEEK_SHORT = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"];
 F.agenda = {
   view: window.matchMedia && window.matchMedia("(max-width:860px)").matches ? "lista" : "mes",
@@ -232,6 +232,7 @@ async function pageAgenda(root) {
       : emptyNote("Nada agendado neste período. Use «+ Novo evento» para marcar uma reunião, visita ou instalação.");
   }
   root.append(pageHeader("Agenda e Tarefas",
+    btn("Bloquear entregas", () => blockDialog()),
     btn("+ Nova tarefa", async () => { if (await editTask(null)) refresh(); }),
     btn("+ Novo evento", () => newOn(today >= r.from && today <= r.to ? today : f.date), "primary")),
     h("div", { class: "ag-split" },
@@ -268,3 +269,33 @@ async function tasksPanel() {
   await load();
   return box;
 }
+
+
+/* ---------- bloquear entregas: dias e períodos (manhã/tarde) ---------- */
+async function blockDialog() {
+  let from = todayISO();
+  await openModal({ title: "Bloquear entregas", wide: true, body: (close) => {
+    const host = h("div", {});
+    async function draw() {
+      const r = await run(() => API.deliveryGrid(from, 21)); if (!r.ok) return;
+      clear(host);
+      host.append(h("div", { class: "blk-nav" }, btn("← Antes", () => { from = addDaysISO(from, -21); draw(); }), h("span", { class: "muted" }, `${fmtDateFull(from)} a ${fmtDateFull(addDaysISO(from, 20))}`), btn("Depois →", () => { from = addDaysISO(from, 21); draw(); })));
+      const grid = h("div", { class: "blk-grid" });
+      r.value.forEach((d) => {
+        const cell = h("div", { class: "blk-day" + (d.business ? "" : " off") }, h("b", {}, dayName(d.day)));
+        if (d.business) ["manha", "tarde"].forEach((p) => {
+          const x = d[p], auto = x.blocked && !x.manual;
+          cell.append(h("button", { type: "button", class: "blk-slot" + (x.blocked ? " on" : ""), disabled: auto, title: auto ? "Bloqueado por um evento «Bloqueia entregas»" : "",
+            onclick: async () => { if ((await run(() => API.setBlock(d.day, p, !x.manual))).ok) draw(); } },
+            (p === "manha" ? "Manhã" : "Tarde") + (x.blocked ? " · bloqueado" : ` · ${x.used}/2`)));
+        });
+        grid.append(cell);
+      });
+      host.append(grid);
+    }
+    draw();
+    return h("div", { class: "modal-body" }, h("p", { class: "muted" }, "Toque num período para o bloquear ou desbloquear. «1/2» = entregas e eventos já marcados nesse período (o máximo é 2). Um evento do tipo «Bloqueia entregas» fecha automaticamente o período onde cai."),
+      host, h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close())));
+  } });
+}
+const dayName = (iso) => { const d = new Date(iso + "T12:00:00"); return d.toLocaleDateString("pt-PT", { weekday: "short", day: "numeric", month: "short" }).replace(/\./g, ""); };

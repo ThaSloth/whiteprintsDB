@@ -9,8 +9,30 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 ---
 
 
+## FASE 3 · avisos automáticos e agendamento de entregas (8 dez. 2026)
+**Para instalar (nesta ordem):**
+1. Cópia de segurança. Depois corra o `supabase_setup.sql` inteiro no SQL Editor.
+2. **Atualize a função de email:** Supabase → Edge Functions → `send-email` → substitua o código pelo de `supabase_functions/send-email/index.ts` → Deploy (tem um modo novo, para os avisos automáticos ao cliente).
+3. Confirme que existe a linha `app_url` em `app_settings` com o endereço da app (ex.: `https://app.whiteprints.pt/`): é com ela que se criam os links dos emails. (Se faltar: `insert into app_settings(key,value) values ('app_url','https://app.whiteprints.pt/') on conflict (key) do update set value = excluded.value;`)
+4. No GitHub, substitua os ficheiros (sem tocar em `config.js`, `CNAME`, etc.). Novo: `entrega.html`.
+
+**O que faz**
+- **Em produção:** ao passar o trabalho a «Em produção», o cliente recebe automaticamente um email («está em produção»). Uma só vez por trabalho.
+- **Completo:** ao passar a «Completo», o cliente recebe automaticamente o email «está pronto — escolha a entrega», com o botão para escolher dia e período. Se o prazo é **hoje, amanhã ou já passou**, não segue esse email: a app abre uma janela para **escolher nós a data**; o cliente recebe a proposta e pode **confirmar**, **propor outra data** ou **pedir para ser contactado**.
+- **Página do cliente** (`entrega.html?t=…`): períodos de manhã (9h–13h) e tarde (14h–18h), só dias úteis (sem fins de semana nem feriados nacionais), a partir do dia útil seguinte e com pelo menos 12 h de margem; máximo 2 entregas por período; qualquer evento da Agenda conta como 1; períodos bloqueados aparecem riscados.
+- **Aprovação nossa:** todos os pedidos e reagendamentos aparecem no trabalho («Entrega pedida pelo cliente») com **Aprovar / Propor outra data / Recusar**, e no sino (e por email para info@). Pedidos por aprovar reservam o período. Ao aprovar, o cliente recebe email de confirmação e cria-se um evento «Entrega» na Agenda. Um pedido de reagendamento só substitui a entrega confirmada quando o aprovamos.
+- **Cancelar/reagendar** pelo mesmo link até 24 h antes. Cancelar uma entrega pela app avisa o cliente e pede nova data.
+- **Bloquear entregas:** botão na página «Agenda e Tarefas» (por dia e período) e novo tipo de evento **«Bloqueia entregas»**, que fecha o período onde cai.
+- Se o cliente não tiver email, nada é enviado (a app continua a funcionar).
+- Assinatura dos emails automáticos: a da pessoa que está a usar a app (André Preguiça / Marina Carvalho).
+- **Não testado:** envio real pelo Resend dos novos emails, nem a app no teu Supabase; só o fluxo completo em simulação (produção, pronto, escolha, aprovação, reagendamento, cancelamento, proposta, bloqueios, acesso anónimo sem acesso a tabelas).
+
+---
+
 ## FASE 2b · email automático (8 dez. 2026)
 **O que faz:** (1) no «Enviar orçamento…» / «Enviar pedido…» há agora **Enviar email agora** (revê a mensagem e carrega; segue de `encomendas@whiteprints.pt`, com resposta para `info@whiteprints.pt` e assinatura André Preguiça ou Marina Carvalho, conforme quem está a usar a app). Continuam os botões Copiar, WhatsApp e Abrir no email. (2) Novo pedido, orçamento aprovado/recusado e pedido de atualização geram **um email para info@whiteprints.pt**. O sino ficou flutuante (preto e branco, canto superior direito). Saiu o campo «Responsável» do trabalho. A caixa «Detalhes do pedido» do cliente ficou maior.
+
+**Pedido ao cliente (atualização):** «+ Pedido ao cliente» pede, para cliente novo, o **nome e o email**; o link segue **logo por email** (para qualquer cliente que tenha email) e a janela mostra o resultado, com Reenviar / WhatsApp / Copiar. O formulário do cliente deixa de pedir o email quando já o temos. O sino passou para o **canto inferior direito**.
 
 **Ativar o email (uma vez, ≈ 15 min, sem Terminal):**
 1. **Resend:** em resend.com → API Keys → crie uma chave («Sending access») e copie-a.

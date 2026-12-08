@@ -80,7 +80,7 @@ const LABELS = {
   "por fazer": "Por fazer", "em curso": "Em curso", feito: "Feito",
   briefing: "Briefing", "arte final": "Arte final", prova: "Prova", contrato: "Contrato",
   fatura: "Fatura", foto: "Foto", video: "Vídeo",
-  reuniao: "Reunião", instalacao: "Instalação", visita: "Visita a cliente", entrega: "Entrega",
+  reuniao: "Reunião", instalacao: "Instalação", visita: "Visita a cliente", entrega: "Entrega", bloqueio: "Bloqueia entregas",
 };
 const label = (v) => (v == null || v === "" ? "—" : LABELS[v] || v);
 const opts = (values) => values.map((v) => ({ label: label(v), value: v }));
@@ -89,7 +89,7 @@ const STATUS_COLORS = {
   "Pedido recebido": ["#e8f1f3", "#256071"], "Em orçamento": ["#efede7", "#5b5851"], Adjudicado: ["#e3eaf4", "#2d4b78"], "Em criação": ["#ebe4f3", "#5a3d80"],
   "Em prova": ["#f6e3ee", "#8a2f66"], "Em produção": ["#f7ebd0", "#85570b"], Cancelado: ["#f3dedb", "#8f2d1f"],
   Completo: ["#dbeee3", "#24604a"], Entregue: ["#e6e4df", "#3d3b36"], "Stand-by": ["#e6e3f1", "#4a3f86"],
-  reuniao: ["#e3eaf4", "#2d4b78"], instalacao: ["#f7ebd0", "#85570b"], visita: ["#dbeee3", "#24604a"], entrega: ["#e6e4df", "#3d3b36"],
+  reuniao: ["#e3eaf4", "#2d4b78"], instalacao: ["#f7ebd0", "#85570b"], visita: ["#dbeee3", "#24604a"], entrega: ["#e6e4df", "#3d3b36"], bloqueio: ["#f3dcd8", "#8a2f22"],
   lead: ["#efede7", "#5b5851"], ativo: ["#dbeee3", "#24604a"], recorrente: ["#e3eaf4", "#2d4b78"], inativo: ["#e6e4df", "#77746c"],
   "por fazer": ["#efede7", "#5b5851"], "em curso": ["#f7ebd0", "#85570b"], feito: ["#dbeee3", "#24604a"],
 };
@@ -474,8 +474,15 @@ const API = {
   setHold: (id, hold) => rpc("wp_set_hold", { p_id: id, p_hold: hold, p_today: todayISO() }),
   monthReport: (month) => rpc("wp_month_report", { p_month: month, p_today: todayISO() }),
   saveJob: (data, items) => rpc("wp_save_job", { p_data: data, p_items: items, p_today: todayISO() }),
-  setJobStatus: (id, st) => rpc("wp_set_job_status", { p_id: id, p_status: st, p_today: todayISO() }),
-  newRequest: (clientId, newName) => rpc("wp_new_request", { p_client: clientId ?? null, p_new_name: newName || null, p_today: todayISO() }),
+  setJobStatus: (id, st) => rpc("wp_set_job_status", { p_id: id, p_status: st, p_today: todayISO(), p_sender: senderName() }),
+  jobDeliveries: (id) => rpc("wp_job_deliveries", { p_job: id }),
+  deliveryDecide: (id, action) => rpc("wp_delivery_decide", { p_id: id, p_action: action, p_sender: senderName() }),
+  deliveryPropose: (job, day, period) => rpc("wp_delivery_propose", { p_job: job, p_day: day, p_period: period, p_sender: senderName() }),
+  deliveryCancel: (job) => rpc("wp_delivery_cancel", { p_job: job, p_sender: senderName() }),
+  resendReady: (job) => rpc("wp_resend_ready", { p_job: job, p_sender: senderName() }),
+  deliveryGrid: (from, days) => rpc("wp_delivery_grid", { p_from: from, p_days: days }),
+  setBlock: (day, period, on) => rpc("wp_set_block", { p_day: day, p_period: period, p_on: on }),
+  newRequest: (clientId, newName, newEmail) => rpc("wp_new_request", { p_client: clientId ?? null, p_new_name: newName || null, p_new_email: newEmail || null, p_today: todayISO() }),
   ensureToken: (id) => rpc("wp_ensure_token", { p_id: id }),
   applyRequest: (id) => rpc("wp_apply_request", { p_id: id, p_today: todayISO() }),
   renewQuote: (id) => rpc("wp_renew_quote", { p_id: id, p_today: todayISO() }),
