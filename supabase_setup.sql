@@ -1126,6 +1126,12 @@ LANGUAGE sql SET search_path = public AS $$
     UPDATE notifications SET is_read = true WHERE NOT is_read;
 $$;
 
+-- Apagar notificações do sino: uma (p_id) ou todas (sem p_id).
+CREATE OR REPLACE FUNCTION wp_delete_notifications(p_id bigint DEFAULT NULL) RETURNS void
+LANGUAGE sql SET search_path = public AS $$
+    DELETE FROM notifications WHERE p_id IS NULL OR id = p_id;
+$$;
+
 -- Definições privadas da app (endereço da função de email, segredo, endereço da app). Sem acesso para o público.
 CREATE TABLE IF NOT EXISTS app_settings (key text PRIMARY KEY, value text NOT NULL);
 
@@ -1177,9 +1183,9 @@ BEGIN
     IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
     IF j.request_at IS NOT NULL OR j.status <> 'Pedido recebido' THEN RAISE EXCEPTION 'Este pedido já foi enviado.'; END IF;
     SELECT coalesce(nullif(btrim(p_data ->> 'email'), ''), nullif(btrim(email), '')) INTO v_email FROM clients WHERE id = j.client_id;
-    IF coalesce(v_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido.'; END IF;
-    IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indique um telemóvel válido.'; END IF;
-    IF btrim(coalesce(p_data ->> 'details', '')) = '' AND jsonb_array_length(coalesce(p_data -> 'files', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escreva nos detalhes do pedido o que pretende.'; END IF;
+    IF coalesce(v_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indica um email válido.'; END IF;
+    IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indica um telemóvel válido.'; END IF;
+    IF btrim(coalesce(p_data ->> 'details', '')) = '' AND jsonb_array_length(coalesce(p_data -> 'files', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escreve nos detalhes do pedido o que pretendes.'; END IF;
     FOR f IN SELECT * FROM jsonb_array_elements(coalesce(p_data -> 'files', '[]'::jsonb)) LOOP
         n := n + 1;
         IF n > 8 THEN EXIT; END IF;
@@ -1247,7 +1253,7 @@ BEGIN
         PERFORM wp_notify('orcamento_atualizar', j.id, 'Pedido de atualização do orçamento · #' || j.reference || ' ' || c);
         RETURN jsonb_build_object('state', 'open', 'update_requested', true);
     END IF;
-    IF v_today > v_valid THEN RAISE EXCEPTION 'Este orçamento já expirou. Peça uma atualização.'; END IF;
+    IF v_today > v_valid THEN RAISE EXCEPTION 'Este orçamento já expirou. Pede uma atualização.'; END IF;
     IF p_action = 'aprovar' THEN
         UPDATE jobs SET status = 'Adjudicado', quote_answer = 'aprovado', client_due_proposal = p_due, quote_update_requested = false WHERE id = j.id;
         PERFORM wp_notify('orcamento_aprovado', j.id, 'Orçamento aprovado · #' || j.reference || ' ' || c,
@@ -1380,25 +1386,25 @@ BEGIN
     v_sign := coalesce(nullif(btrim(p_sender), ''), 'A equipa') || E'\nwhiteprints';
     v_ref := '#' || j.reference;
     IF p_kind = 'producao' THEN
-        v_sub := 'O seu pedido ' || v_ref || ' está em produção';
-        v_txt := 'Olá ' || c.name || E',\n\nBoas notícias: o seu pedido ' || v_ref || E' já está em produção. Assim que estiver pronto, avisamos para combinar a entrega.\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_sub := 'O teu pedido ' || v_ref || ' está em produção';
+        v_txt := 'Olá ' || c.name || E',\n\nBoas notícias: o teu pedido ' || v_ref || E' já está em produção. Assim que estiver pronto, avisamos-te para combinarmos a entrega.\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'pronto' THEN
-        v_sub := 'O seu pedido ' || v_ref || ' está pronto — escolha a entrega';
-        v_txt := 'Olá ' || c.name || E',\n\nO seu pedido ' || v_ref || E' está pronto. Escolha o dia e o período que lhe convêm para a entrega (em mão, em dias úteis, de manhã das 9h às 13h ou à tarde das 14h às 18h):\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_sub := 'O teu pedido ' || v_ref || ' está pronto — escolhe a entrega';
+        v_txt := 'Olá ' || c.name || E',\n\nO teu pedido ' || v_ref || E' está pronto. Escolhe o dia e o período que te convêm para a entrega (em mão, em dias úteis, de manhã das 9h às 13h ou à tarde das 14h às 18h):\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'proposta' THEN
-        v_sub := 'O seu pedido ' || v_ref || ' está pronto — proposta de entrega';
-        v_txt := 'Olá ' || c.name || E',\n\nO seu pedido ' || v_ref || ' está pronto. Propomos entregá-lo em ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
-                 || E'. Pode confirmar, propor outra data ou pedir que o contactemos aqui:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_sub := 'O teu pedido ' || v_ref || ' está pronto — proposta de entrega';
+        v_txt := 'Olá ' || c.name || E',\n\nO teu pedido ' || v_ref || ' está pronto. Propomos entregá-lo em ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
+                 || E'. Podes confirmar, propor outra data ou pedir que te contactemos aqui:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'confirmada' THEN
         v_sub := 'Entrega confirmada — pedido ' || v_ref;
         v_txt := 'Olá ' || c.name || E',\n\nA entrega do pedido ' || v_ref || ' está confirmada para ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
-                 || E'. Se precisar de alterar ou cancelar (até 24 h antes), use este link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+                 || E'. Se precisares de alterar ou cancelar (até 24 h antes), usa este link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'recusada' THEN
-        v_sub := 'Pedido de entrega ' || v_ref || ' — escolha outra data';
-        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos a data que pediu para o pedido ' || v_ref || E'. Pode escolher outra neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_sub := 'Pedido de entrega ' || v_ref || ' — escolhe outra data';
+        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos a data que pediste para o pedido ' || v_ref || E'. Podes escolher outra neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'cancelada_nos' THEN
-        v_sub := 'Entrega do pedido ' || v_ref || ' cancelada — escolha nova data';
-        v_txt := 'Olá ' || c.name || E',\n\nTivemos de cancelar a entrega que estava marcada para o pedido ' || v_ref || E'. Pedimos desculpa. Pode escolher uma nova data neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_sub := 'Entrega do pedido ' || v_ref || ' cancelada — escolhe nova data';
+        v_txt := 'Olá ' || c.name || E',\n\nTivemos de cancelar a entrega que estava marcada para o pedido ' || v_ref || E'. Pedimos desculpa. Podes escolher uma nova data neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSE RETURN; END IF;
     PERFORM wp_email_client(c.email, v_sub, v_txt);
 END $$;
@@ -1537,11 +1543,11 @@ BEGIN
     SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32 FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Link inválido.'; END IF;
     IF j.status <> 'Completo' THEN RAISE EXCEPTION 'Este pedido não está disponível para entrega neste momento.'; END IF;
-    IF p_period NOT IN ('manha','tarde') OR p_day IS NULL THEN RAISE EXCEPTION 'Escolha um dia e um período.'; END IF;
-    IF NOT wp_slot_ok(p_day, p_period) THEN RAISE EXCEPTION 'Esse período já não está disponível. Escolha outro, por favor.'; END IF;
+    IF p_period NOT IN ('manha','tarde') OR p_day IS NULL THEN RAISE EXCEPTION 'Escolhe um dia e um período.'; END IF;
+    IF NOT wp_slot_ok(p_day, p_period) THEN RAISE EXCEPTION 'Esse período já não está disponível. Escolhe outro, por favor.'; END IF;
     SELECT * INTO v_conf FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1;
     IF FOUND AND wp_period_start(v_conf.day, v_conf.period) - now() < interval '24 hours' THEN
-        RAISE EXCEPTION 'Já só é possível alterar a entrega até 24 h antes. Fale connosco, por favor.'; END IF;
+        RAISE EXCEPTION 'Já só é possível alterar a entrega até 24 h antes. Fala connosco, por favor.'; END IF;
     UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE job_id = j.id AND status IN ('pending','proposed');
     INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (j.id, p_day, p_period, 'pending', 'client', v_conf.id) RETURNING id INTO v_id;
     SELECT name INTO c FROM clients WHERE id = j.client_id;
@@ -1575,7 +1581,7 @@ BEGIN
     ELSIF p_action = 'cancelar' THEN
         SELECT * INTO d FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1 FOR UPDATE;
         IF FOUND AND wp_period_start(d.day, d.period) - now() < interval '24 hours' THEN
-            RAISE EXCEPTION 'Já só é possível cancelar a entrega até 24 h antes. Fale connosco, por favor.'; END IF;
+            RAISE EXCEPTION 'Já só é possível cancelar a entrega até 24 h antes. Fala connosco, por favor.'; END IF;
         PERFORM wp_drop_deliveries(j.id);
         PERFORM wp_notify('entrega_cancelada', j.id, 'Entrega cancelada pelo cliente · #' || j.reference || ' ' || c, 'O cliente cancelou a entrega.');
     ELSE RAISE EXCEPTION 'Ação inválida.'; END IF;

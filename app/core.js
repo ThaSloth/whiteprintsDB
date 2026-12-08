@@ -488,5 +488,6 @@ const API = {
   renewQuote: (id) => rpc("wp_renew_quote", { p_id: id, p_today: todayISO() }),
   notifications: () => rpc("wp_list_notifications"),
   readNotifications: () => rpc("wp_read_notifications"),
+  deleteNotifications: (id) => rpc("wp_delete_notifications", { p_id: id ?? null }),
   duplicateJob: (id, due) => rpc("wp_duplicate_job", { p_id: id, p_due: due, p_today: todayISO() }),
 };

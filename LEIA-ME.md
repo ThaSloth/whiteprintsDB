@@ -9,6 +9,22 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 ---
 
 
+## Guardar sem fechar; orçamento sem valor no email (8 dez. 2026)
+- **Guardar** num trabalho já não fecha a janela: aparece «Trabalho guardado com sucesso» e fica tudo aberto (num trabalho novo, ao guardar a janela reabre já com o trabalho guardado).
+- A mensagem do **orçamento** deixou de mostrar o valor: diz que o orçamento está pronto, que pode ser visto no link (com a validade) e que o cliente o aprova, recusa ou sugere prazo na própria página.
+
+---
+
+## Limpar notificações (8 dez. 2026)
+No sino 🔔 há agora **✕** em cada notificação (apaga só essa) e **Limpar tudo** (apaga todas, com confirmação). Não ficam guardadas. É preciso correr o `supabase_setup.sql`.
+
+---
+
+## Tratamento por «tu» (8 dez. 2026)
+Todos os textos para o cliente (emails automáticos, mensagens preparadas, páginas de pedido, orçamento e entrega, e os erros que o cliente vê) passaram a tratar por **tu**. É preciso correr o `supabase_setup.sql` (os emails automáticos vêm de lá) e substituir os ficheiros no GitHub.
+
+---
+
 ## Formulário do cliente simplificado (8 dez. 2026)
 O formulário (pedido.html) ficou só com: **Detalhes do pedido** (caixa grande, com o pedido para descrever o projeto e as quantidades), **Para quando precisa**, **Arte final** (já tenho / preciso de design, com ficheiros) e **Contactos** (telemóvel, WhatsApp; email só se ainda não o tivermos). Saíram o nome e a secção «O que precisa?». É preciso **correr o `supabase_setup.sql`** (a validação passou a exigir os detalhes em vez das categorias). Ao «Aplicar» um pedido, o trabalho passa a «Em orçamento» sem linhas: o texto do cliente fica nas Notas e as linhas preenchem-se à mão.
 

@@ -14,15 +14,26 @@ async function refreshBell() {
 }
 async function openBell() {
   await refreshBell();
-  const items = (bellBtn._data && bellBtn._data.items) || [];
+  let items = ((bellBtn._data && bellBtn._data.items) || []).slice();
   const unreadIds = new Set(items.filter((n) => !n.is_read).map((n) => n.id));
-  await openModal({ title: "Notificações", body: (close) => h("div", { class: "modal-body" },
-    items.length ? h("div", { class: "rows bell-list" }, items.map((n) => h("div", { class: "row-card bell-item" + (unreadIds.has(n.id) ? " new" : ""), tabindex: 0,
-      onclick: () => { close(n.job_id); } },
+  const host = h("div", {}), clearBtn = btn("Limpar tudo", async () => {
+    if (!(await confirmDialog("Limpar notificações", "Apagar todas as notificações? Não é possível desfazer.", { yes: "Limpar tudo", no: "Voltar", danger: true }))) return;
+    if ((await run(() => API.deleteNotifications(null))).ok) { items = []; unreadIds.clear(); draw(); refreshBell(); }
+  });
+  let closeFn = null;
+  function draw() {
+    clear(host);
+    clearBtn.hidden = !items.length;
+    host.append(items.length ? h("div", { class: "rows bell-list" }, items.map((n) => h("div", { class: "row-card bell-item" + (unreadIds.has(n.id) ? " new" : ""), tabindex: 0,
+      onclick: () => { closeFn(n.job_id); } },
       unreadIds.has(n.id) ? h("span", { class: "dot" }) : null,
       h("div", { class: "grow" }, h("b", {}, n.title), n.body ? h("div", { class: "muted" }, n.body) : null,
-        h("div", { class: "muted small" }, new Date(n.created_at).toLocaleString("pt-PT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })))))) : emptyNote("Sem notificações."),
-    h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close()))) }).then(async (jobId) => {
+        h("div", { class: "muted small" }, new Date(n.created_at).toLocaleString("pt-PT", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))),
+      h("button", { type: "button", class: "bell-x", title: "Apagar esta notificação", "aria-label": "Apagar esta notificação",
+        onclick: async (ev) => { ev.stopPropagation(); if ((await run(() => API.deleteNotifications(n.id))).ok) { items = items.filter((x) => x.id !== n.id); unreadIds.delete(n.id); draw(); refreshBell(); } } }, "✕")))) : emptyNote("Sem notificações."));
+  }
+  await openModal({ title: "Notificações", body: (close) => { closeFn = close; draw();
+    return h("div", { class: "modal-body" }, host, h("div", { class: "modal-foot" }, clearBtn, h("div", { class: "spacer" }), btn("Fechar", () => close()))); } }).then(async (jobId) => {
     if (unreadIds.size) { await run(() => API.readNotifications()); await refreshBell(); }
     if (typeof jobId === "number") openJob({ jobId });
   });

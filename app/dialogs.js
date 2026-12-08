@@ -308,8 +308,8 @@ function sendDialog({ title, text, subject, email, phone, note }) {
 const FULL_NAMES = { "André": "André Preguiça", "Marina": "Marina Carvalho" };
 const senderName = () => (S.me ? (FULL_NAMES[S.me.name] || S.me.name) : null);
 const mySign = () => `${S.me ? (FULL_NAMES[S.me.name] || S.me.name) : ""}\nwhiteprints`;
-const requestMessage = (url, name) => `Olá${name ? " " + name : ""},\n\nPara prepararmos o seu orçamento, pedimos que preencha este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
-const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nSegue o orçamento #${job.reference}, no valor de ${eur(total)}, válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}:\n${url}\n\nPode aprová-lo ou recusá-lo diretamente na página.\n\nCumprimentos,\n${mySign()}`;
+const requestMessage = (url, name) => `Olá${name ? " " + name : ""},\n\nPara prepararmos o teu orçamento, pedimos-te que preenchas este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
+const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nO orçamento #${job.reference} já está pronto. Podes vê-lo no link abaixo (é válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}):\n${url}\n\nNa própria página podes aprová-lo, recusá-lo ou sugerir outro prazo.\n\nCumprimentos,\n${mySign()}`;
 
 /* Novo pedido para o cliente preencher: cria o trabalho («Pedido recebido») e o link. */
 async function newRequestDialog() {
@@ -330,7 +330,7 @@ async function newRequestDialog() {
   if (!r.ok) return null;
   const known = clients.find((x) => x.id === vals.client_id);
   const c = known || { name: vals.name, email: vals.email && vals.email.trim() };
-  const text = requestMessage(publicUrl("pedido", r.value.token), c.name), subject = "O seu pedido — whiteprints";
+  const text = requestMessage(publicUrl("pedido", r.value.token), c.name), subject = "O teu pedido — whiteprints";
   let note = null;
   if (c.email) {
     const sent = await emailClient(c.email, subject, text);
@@ -469,7 +469,7 @@ async function showJob({ jobId, clientId }) {
         const rows = [];
         const copyLink = async (page) => { const t = job.public_token || (await run(() => API.ensureToken(job.id))).value; if (!t) return; job.public_token = t;
           try { await navigator.clipboard.writeText(publicUrl(page, t)); toast("Link copiado."); } catch { await inform("Link", publicUrl(page, t)); } };
-        const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t), client.name), subject: "O seu pedido — whiteprints", email: client.email, phone: client.phone }); };
+        const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t), client.name), subject: "O teu pedido — whiteprints", email: client.email, phone: client.phone }); };
         if (job.status === "Pedido recebido") {
           if (!job.request) {
             rows.push(h("div", { class: "grow" }, h("b", {}, "À espera do cliente"), h("div", { class: "muted" }, job.link_opened_at ? `O cliente abriu o link a ${fmtDateFull(isoOfTimestamp(job.link_opened_at))} mas ainda não enviou o pedido.` : "O cliente ainda não abriu o link.")),
@@ -593,7 +593,11 @@ async function showJob({ jobId, clientId }) {
           paid: F.pay.value === "pago", paid_amount_cents: paidAmount, notes: F.notes.value.trim() || null,
         };
         if (job) data.id = job.id; else data.client_id = Number(F.client.value);
-        if ((await run(() => API.saveJob(data, items))).ok) close(null);
+        const saved = await run(() => API.saveJob(data, items));
+        if (!saved.ok) return;
+        toast("Trabalho guardado com sucesso.");
+        if (!job) close(saved.value);        // trabalho novo: reabre já guardado, para continuar a trabalhar nele
+        else await reload();                 // trabalho existente: a janela fica aberta
       }
 
       const grid = h("div", { class: "job-grid" },

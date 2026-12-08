@@ -30,15 +30,18 @@ async function pubStart(page) {
   const t = pubToken();
   if (t.length < 32) return pubMsg("Link inválido", "Este link não está completo. Peça-nos um novo, por favor.");
   try { if (page === "pedido") await pedidoPage(t); else if (page === "entrega") await entregaPage(t); else await orcamentoPage(t); }
-  catch (e) { pubMsg("Ocorreu um erro", friendly(e)); }
+  catch (e) { pubMsg("Ocorreu um erro", tuMsg(friendly(e))); }
 }
+
+/* As mensagens gerais da app são formais; para o cliente tratamos por tu. */
+const tuMsg = (m) => String(m).replace("Tente outra vez daqui a pouco.", "Tenta outra vez daqui a pouco.").replace("Recarregue a página e volte a entrar.", "Recarrega a página e tenta outra vez.");
 
 /* ---------- pedido ---------- */
 async function pedidoPage(t) {
   const info = await rpc("wp_public_request", { p_token: t });
-  if (info.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou foi cancelado. Fale connosco, por favor.");
-  if (info.state === "submitted") return pubMsg("Já recebemos o seu pedido", `Obrigado! O pedido #${info.reference} está connosco e respondemos em breve com um orçamento.`);
-  if (info.state === "closed") return pubMsg("Pedido já tratado", `O pedido #${info.reference} já está em andamento. Se precisar de alguma coisa, fale connosco.`);
+  if (info.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou foi cancelado. Fala connosco, por favor.");
+  if (info.state === "submitted") return pubMsg("Já recebemos o teu pedido", `Obrigado! O pedido #${info.reference} está connosco e respondemos em breve com um orçamento.`);
+  if (info.state === "closed") return pubMsg("Pedido já tratado", `O pedido #${info.reference} já está em andamento. Se precisares de alguma coisa, fala connosco.`);
 
   const chosen = new Map();             // key → { inputs }
   let art = "tenho", files = [];
@@ -54,7 +57,7 @@ async function pedidoPage(t) {
         else if (f === "size") kids.push(field("Medidas (opcional)", st.size));
         else if (f.startsWith("format")) kids.push(field("Formato", st.format));
       });
-      subsHost.append(h("div", { class: "sub" }, h("h3", {}, c.label), kids.length ? h("div", { class: "g" }, kids) : h("p", {}, "Conte-nos mais nos detalhes, mais abaixo.")));
+      subsHost.append(h("div", { class: "sub" }, h("h3", {}, c.label), kids.length ? h("div", { class: "g" }, kids) : h("p", {}, "Conta-nos mais nos detalhes, mais abaixo.")));
     });
   };
   const drawChips = () => {
@@ -70,7 +73,7 @@ async function pedidoPage(t) {
       drawChips(); drawSubs();
     } }, c.label)));
   };
-  const details = h("textarea", { rows: 9, placeholder: "Por exemplo: o que precisa, quantidades, medidas, texto, cores, onde vai ser usado, referências…" });
+  const details = h("textarea", { rows: 9, placeholder: "Por exemplo: o que precisas, quantidades, medidas, texto, cores, onde vai ser usado, referências…" });
   const due = input("date");
   const artChips = h("div", { class: "chips" }), upBox = h("div");
   const picker = h("input", { type: "file", multiple: true, hidden: true });
@@ -79,7 +82,7 @@ async function pedidoPage(t) {
     files.forEach((f, i) => fileList.append(h("div", {}, `📎 ${f.name} · ${(f.size / 1048576).toFixed(1).replace(".", ",")} MB`, h("button", { type: "button", onclick: () => { files.splice(i, 1); drawFiles(); } }, "remover"))));
   };
   picker.addEventListener("change", () => {
-    for (const f of picker.files) { if (files.length >= 5) break; if (f.size > 25 * 1048576) { showErr(`«${f.name}» tem mais de 25 MB. Envie-nos esse ficheiro por email, por favor.`); continue; } files.push(f); }
+    for (const f of picker.files) { if (files.length >= 5) break; if (f.size > 25 * 1048576) { showErr(`«${f.name}» tem mais de 25 MB. Envia-nos esse ficheiro por email, por favor.`); continue; } files.push(f); }
     picker.value = ""; drawFiles();
   });
   const drawArt = () => {
@@ -87,7 +90,7 @@ async function pedidoPage(t) {
       h("button", { type: "button", class: "chip" + (art === k ? " on" : ""), onclick: () => { art = k; drawArt(); } }, l)));
     clear(upBox);
     if (art === "tenho") upBox.append(h("label", { class: "up" }, "📎 Juntar ficheiros (PDF, imagem…)", picker), fileList);
-    else upBox.append(h("p", { class: "h", style: { margin: "10px 0 0" } }, "Perfeito: tratamos nós do design. Se tiver logótipo ou imagens, pode juntar aqui."), h("label", { class: "up" }, "📎 Juntar ficheiros (opcional)", picker), fileList);
+    else upBox.append(h("p", { class: "h", style: { margin: "10px 0 0" } }, "Perfeito: tratamos nós do design. Se tiveres logótipo ou imagens, podes juntar aqui."), h("label", { class: "up" }, "📎 Juntar ficheiros (opcional)", picker), fileList);
   };
   const email = input("email", "", { inputMode: "email", autocomplete: "email" }), phone = input("tel", "", { autocomplete: "tel" });
   const wa = h("input", { type: "checkbox" });
@@ -95,13 +98,13 @@ async function pedidoPage(t) {
   function showErr(m) { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: "nearest" }); }
   go.addEventListener("click", async () => {
     err.hidden = true;
-    if (!details.value.trim() && !files.length) return showErr("Escreva nos detalhes do pedido o que pretende.");
-    if (!info.has_email && (!email.value.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim()))) return showErr("Indique um email válido.");
+    if (!details.value.trim() && !files.length) return showErr("Escreve nos detalhes do pedido o que pretendes.");
+    if (!info.has_email && (!email.value.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim()))) return showErr("Indica um email válido.");
     const ph = fmtPhone(phone.value);
-    if (!ph) return showErr("Indique um telemóvel válido (por exemplo 912 345 678).");
+    if (!ph) return showErr("Indica um telemóvel válido (por exemplo 912 345 678).");
     for (const c of PUB_CATS.filter((x) => chosen.has(x.key))) {
       const v = chosen.get(c.key).qty.value.trim().replace(",", ".");
-      if (c.fields.includes("qty") && !/^[0-9]{1,7}([.][0-9]+)?$/.test(v) ) return showErr(`Indique a quantidade de «${c.label}» em números (por exemplo 250).`);
+      if (c.fields.includes("qty") && !/^[0-9]{1,7}([.][0-9]+)?$/.test(v) ) return showErr(`Indica a quantidade de «${c.label}» em números (por exemplo 250).`);
     }
     go.disabled = true; go.textContent = "A enviar…";
     try {
@@ -109,7 +112,7 @@ async function pedidoPage(t) {
       for (const f of files) {
         const path = `pedidos/${t}/${Date.now()}-${up.length}-${slug(f.name)}`;
         const r = await sb.storage.from(BUCKET).upload(path, f, { contentType: f.type || "application/octet-stream", upsert: false });
-        if (r.error) throw new Error(`Não foi possível enviar «${f.name}». Tente outra vez ou envie-nos por email.`);
+        if (r.error) throw new Error(`Não foi possível enviar «${f.name}». Tenta outra vez ou envia-nos por email.`);
         up.push({ path, name: f.name });
       }
       const cats = PUB_CATS.filter((c) => chosen.has(c.key)).map((c) => {
@@ -118,16 +121,16 @@ async function pedidoPage(t) {
       });
       const res = await rpc("wp_public_submit", { p_token: t, p_data: { name: "", email: email.value.trim(), phone: ph, whatsapp: wa.checked, cats,
         details: details.value.trim(), due_date: due.value || null, art, files: up } });
-      pubShell("Pedido enviado", "", h("div", { class: "done" }, h("h1", {}, "Pedido recebido!"), h("p", { class: "lead" }, `Obrigado! O seu pedido #${res.reference} está connosco. Respondemos em breve com um orçamento.`)));
-    } catch (e) { showErr(friendly(e)); go.disabled = false; go.textContent = "Enviar pedido"; }
+      pubShell("Pedido enviado", "", h("div", { class: "done" }, h("h1", {}, "Pedido recebido!"), h("p", { class: "lead" }, `Obrigado! O teu pedido #${res.reference} está connosco. Respondemos em breve com um orçamento.`)));
+    } catch (e) { showErr(tuMsg(friendly(e))); go.disabled = false; go.textContent = "Enviar pedido"; }
   });
   drawArt();
   pubShell("Pedido #" + info.reference, `Pedido #${info.reference}`,
-    h("h1", {}, "Diga-nos o que precisa"), h("p", { class: "lead" }, "Respondemos com um orçamento. Leva cerca de 2 minutos."),
-    h("div", { class: "sec" }, h("h2", {}, "Detalhes do pedido"), h("p", { class: "h" }, "Fale-nos o máximo que conseguir sobre o projeto. Se já tiver ideia das quantidades, diga-nos logo: assim conseguimos dar-lhe um orçamento o mais próximo possível, com toda a informação necessária."), details,
-      h("div", { class: "g", style: { marginTop: "12px" } }, field("Para quando precisa?", due, "full"))),
+    h("h1", {}, "Diz-nos o que precisas"), h("p", { class: "lead" }, "Respondemos com um orçamento. Leva cerca de 2 minutos."),
+    h("div", { class: "sec" }, h("h2", {}, "Detalhes do pedido"), h("p", { class: "h" }, "Fala-nos o máximo que conseguires sobre o projeto. Se já tiveres ideia das quantidades, diz-nos logo: assim conseguimos dar-te um orçamento o mais próximo possível, com toda a informação necessária."), details,
+      h("div", { class: "g", style: { marginTop: "12px" } }, field("Para quando precisas?", due, "full"))),
     h("div", { class: "sec" }, h("h2", {}, "Arte final"), artChips, upBox),
-    h("div", { class: "sec" }, h("h2", {}, "Os seus contactos"), h("div", { class: "g", style: { marginTop: "10px" } },
+    h("div", { class: "sec" }, h("h2", {}, "Os teus contactos"), h("div", { class: "g", style: { marginTop: "10px" } },
       info.has_email ? null : field("Email *", email), field("Telemóvel *", phone)),
       h("label", { class: "chk" }, wa, "Tenho WhatsApp neste número")),
     err, go, h("p", { class: "note" }, "Este link só pode ser usado uma vez."));
@@ -136,10 +139,10 @@ async function pedidoPage(t) {
 /* ---------- orçamento ---------- */
 async function orcamentoPage(t) {
   const q = await rpc("wp_public_quote", { p_token: t });
-  if (q.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou foi cancelado. Fale connosco, por favor.");
-  if (q.state === "pending") return pubMsg("Orçamento em preparação", "Ainda estamos a preparar o seu orçamento. Assim que estiver pronto, avisamos.");
-  if (q.state === "approved") return pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do seu trabalho.`);
-  if (q.state === "declined") return pubMsg("Orçamento recusado", `O orçamento #${q.reference} foi recusado. Se mudar de ideias, fale connosco.`);
+  if (q.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou foi cancelado. Fala connosco, por favor.");
+  if (q.state === "pending") return pubMsg("Orçamento em preparação", "Ainda estamos a preparar o teu orçamento. Assim que estiver pronto, avisamos.");
+  if (q.state === "approved") return pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do teu trabalho.`);
+  if (q.state === "declined") return pubMsg("Orçamento recusado", `O orçamento #${q.reference} foi recusado. Se mudares de ideias, fala connosco.`);
   const tt = totalsOf(q.lines);
   const err = h("div", { class: "err", hidden: true });
   const showErr = (m) => { err.textContent = m; err.hidden = false; };
@@ -147,16 +150,16 @@ async function orcamentoPage(t) {
   const send = async (action, ok) => {
     err.hidden = true;
     try { await rpc("wp_public_answer", { p_token: t, p_action: action, p_due: action === "aprovar" && due.value ? due.value : null }); ok(); }
-    catch (e) { showErr(friendly(e)); }
+    catch (e) { showErr(tuMsg(friendly(e))); }
   };
   const expired = q.expired;
   const actions = expired
     ? h("div", {}, h("div", { class: "warn" }, `Este orçamento expirou a ${fmtDateFull(q.valid_until)}.`),
         q.update_requested ? h("p", { class: "lead", style: { marginTop: "12px" } }, "Já pedimos a atualização. Entramos em contacto em breve.")
-          : h("button", { type: "button", class: "go", onclick: () => send("atualizar", () => pubMsg("Pedido enviado", "Vamos atualizar o orçamento e voltamos a falar consigo."))}, "Pedir atualização do orçamento"))
+          : h("button", { type: "button", class: "go", onclick: () => send("atualizar", () => pubMsg("Pedido enviado", "Vamos atualizar o orçamento e voltamos a falar contigo."))}, "Pedir atualização do orçamento"))
     : h("div", { class: "act" },
-        h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Recusar este orçamento?")) send("recusar", () => pubMsg("Orçamento recusado", "Obrigado pela resposta. Se mudar de ideias, fale connosco.")); } }, "Recusar"),
-        h("button", { type: "button", class: "go", onclick: () => send("aprovar", () => pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do seu trabalho.`)) }, "Aprovar orçamento"));
+        h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Recusar este orçamento?")) send("recusar", () => pubMsg("Orçamento recusado", "Obrigado pela resposta. Se mudares de ideias, fala connosco.")); } }, "Recusar"),
+        h("button", { type: "button", class: "go", onclick: () => send("aprovar", () => pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do teu trabalho.`)) }, "Aprovar orçamento"));
   pubShell("Orçamento #" + q.reference, `Orçamento #${q.reference}`,
     h("h1", {}, `Orçamento #${q.reference}`), h("p", { class: "lead" }, `${q.client_name} · válido até ${fmtDateFull(q.valid_until)} (${QUOTE_VALID_DAYS} dias úteis)`),
     h("div", { class: "sec" }, h("table", { class: "q" }, h("tbody", {}, q.lines.map((l) => h("tr", {},
@@ -164,7 +167,7 @@ async function orcamentoPage(t) {
       h("td", { class: "r" }, eur(lineNet(Number(l.quantity), l.unit_price_cents))))))),
       Number(tt.vat_cents) ? h("div", { class: "tot" }, h("span", {}, "IVA"), h("b", {}, eur(tt.vat_cents))) : null,
       h("div", { class: "tot big" }, h("span", {}, "Total"), h("b", {}, eur(tt.gross_cents)))),
-    expired ? null : h("div", { class: "sec" }, h("h2", {}, "Prazo de entrega"), h("p", { class: "h" }, q.due_date ? `Previsto: ${fmtDateFull(q.due_date)}. Se preferir outra data, escolha-a aqui (confirmamos consigo).` : "Se tiver uma data preferida, escolha-a aqui."), h("label", { class: "f" }, due)),
+    expired ? null : h("div", { class: "sec" }, h("h2", {}, "Prazo de entrega"), h("p", { class: "h" }, q.due_date ? `Previsto: ${fmtDateFull(q.due_date)}. Se preferires outra data, escolhe-a aqui (confirmamos contigo).` : "Se tiveres uma data preferida, escolhe-a aqui."), h("label", { class: "f" }, due)),
     actions, err, h("p", { class: "note" }, "whiteprints · Silves · info@whiteprints.pt"));
   // tempo de leitura: conta só enquanto a página está visível
   let secs = 0;
@@ -180,38 +183,38 @@ const periodText = (p) => (p === "manha" ? "de manhã (9h–13h)" : "à tarde (1
 const dayText = (iso) => { const d = new Date(iso + "T12:00:00"); const w = d.toLocaleDateString("pt-PT", { weekday: "long" }); return `${w.charAt(0).toUpperCase() + w.slice(1)}, ${d.getDate()} ${d.toLocaleDateString("pt-PT", { month: "short" }).replace(".", "")}`; };
 async function entregaPage(t, picking = false) {
   const q = await rpc("wp_public_delivery", { p_token: t });
-  if (q.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou já não está ativo. Fale connosco, por favor.");
-  if (q.state === "not_ready") return pubMsg(`Pedido #${q.reference}`, "Ainda estamos a trabalhar no seu pedido. Avisamos por email assim que estiver pronto, para combinar a entrega.");
+  if (q.state === "invalid") return pubMsg("Link inválido", "Este link não existe ou já não está ativo. Fala connosco, por favor.");
+  if (q.state === "not_ready") return pubMsg(`Pedido #${q.reference}`, "Ainda estamos a trabalhar no teu pedido. Avisamos por email assim que estiver pronto, para combinar a entrega.");
   if (q.state === "done") return pubMsg("Pedido entregue", `O pedido #${q.reference} já foi entregue. Obrigado!`);
   const err = h("div", { class: "err", hidden: true });
   const showErr = (m) => { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: "nearest" }); };
   const answer = async (action, doneText) => {
     err.hidden = true;
     try { await rpc("wp_public_delivery_answer", { p_token: t, p_action: action }); if (doneText) { pubMsg("Obrigado", doneText); } else await entregaPage(t); }
-    catch (e) { showErr(friendly(e)); }
+    catch (e) { showErr(tuMsg(friendly(e))); }
   };
   const box = (tag, line, extra) => h("div", { class: "sec" }, h("span", { class: "pill" }, tag), h("h2", { style: { marginTop: "10px" } }, line), extra || null);
-  const parts = [h("h1", {}, `O seu pedido #${q.reference} está pronto`)];
+  const parts = [h("h1", {}, `O teu pedido #${q.reference} está pronto`)];
   const cur = q.current, prop = q.proposal, pend = q.pending;
   if (cur) {
     parts.push(box("Entrega confirmada", `${dayText(cur.day)} · ${periodText(cur.period)}`,
       cur.can_change
         ? h("div", { class: "act", style: { marginTop: "10px" } },
-            h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Cancelar esta entrega?")) answer("cancelar", "A entrega foi cancelada. Pode voltar a escolher uma data neste mesmo link quando quiser."); } }, "Cancelar entrega"),
+            h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Cancelar esta entrega?")) answer("cancelar", "A entrega foi cancelada. Podes voltar a escolher uma data neste mesmo link quando quiseres."); } }, "Cancelar entrega"),
             h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Reagendar"))
-        : h("p", { class: "h", style: { marginTop: "8px" } }, "Faltam menos de 24 h: para alterar, fale connosco por favor.")));
+        : h("p", { class: "h", style: { marginTop: "8px" } }, "Faltam menos de 24 h: para alterar, fala connosco por favor.")));
   }
-  if (pend) parts.push(box("A aguardar confirmação", `${dayText(pend.day)} · ${periodText(pend.period)}`, h("p", { class: "h", style: { marginTop: "8px" } }, "Recebemos o seu pedido e confirmamos por email assim que possível.")));
+  if (pend) parts.push(box("A aguardar confirmação", `${dayText(pend.day)} · ${periodText(pend.period)}`, h("p", { class: "h", style: { marginTop: "8px" } }, "Recebemos o teu pedido e confirmamos por email assim que possível.")));
   if (prop && !pend && !picking) {
     parts.push(box("Propomos", `${dayText(prop.day)} · ${periodText(prop.period)}`, h("div", {},
       h("button", { type: "button", class: "go", onclick: () => answer("confirmar") }, "Confirmar esta data"),
       h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Proponho outra data"),
-      h("button", { type: "button", class: "go ghost", onclick: () => answer("contactar", "Perfeito, entramos em contacto consigo em breve.") }, "Prefiro ser contactado"))));
+      h("button", { type: "button", class: "go ghost", onclick: () => answer("contactar", "Perfeito, entramos em contacto contigo em breve.") }, "Prefiro ser contactado"))));
   }
   const showPicker = picking || (!cur && !pend && !prop);
   if (showPicker) {
     let sel = null, shown = 8;
-    const go = h("button", { type: "button", class: "go", disabled: true }, "Escolha um período");
+    const go = h("button", { type: "button", class: "go", disabled: true }, "Escolhe um período");
     const host = h("div", {});
     const draw = () => {
       clear(host);
@@ -223,11 +226,11 @@ async function entregaPage(t, picking = false) {
     go.addEventListener("click", async () => {
       if (!sel) return; err.hidden = true; go.disabled = true;
       try { await rpc("wp_public_delivery_book", { p_token: t, p_day: sel.day, p_period: sel.period }); await entregaPage(t); }
-      catch (e) { showErr(friendly(e)); go.disabled = false; }
+      catch (e) { showErr(tuMsg(friendly(e))); go.disabled = false; }
     });
     draw();
-    parts.push(h("div", { class: "sec" }, h("h2", {}, picking ? "Escolha outra data" : "Quando quer receber?"),
-      h("p", { class: "h" }, "Entregamos em mão, em dias úteis. Períodos riscados já não estão disponíveis."), host), go);
+    parts.push(h("div", { class: "sec" }, h("h2", {}, picking ? "Escolhe outra data" : "Quando queres receber?"),
+      h("p", { class: "h" }, "Entregamos em mão, em dias úteis. Os períodos riscados já não estão disponíveis."), host), go);
     if (picking) parts.push(h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t) }, "Voltar"));
   }
   parts.push(err, h("p", { class: "note" }, "whiteprints · Silves · info@whiteprints.pt"));
