@@ -5,13 +5,11 @@
    ============================================================================= */
 
 /* ---------- listas e nomes ---------- */
-const JOB_STATUSES = ["Em orçamento", "Adjudicado", "Em criação", "Em produção", "Completo", "Entregue"];
-/* Categoria de cada linha (item) de um trabalho ou orçamento: decide em que secção o trabalho aparece. */
+const JOB_STATUSES = ["Pedido recebido", "Em orçamento", "Adjudicado", "Em criação", "Em prova", "Em produção", "Completo", "Entregue", "Cancelado"];
+/* Categoria de cada linha (item) de um trabalho: aparece como etiqueta na lista e alimenta o Relatório. */
 const ITEM_CATS = ["design", "impressao", "mao de obra", "outro"];
-const DESIGN_PROOFS = ["Por começar", "Em criação", "Prova enviada", "Prova aprovada"];
 /* Quem fica por defeito com os trabalhos que têm design. */
 const DESIGN_OWNER_NAME = "Marina";
-const PRINT_PROOFS = ["Não precisa", "Por iniciar", "Em produção", "Apresentada ao cliente", "Aprovada"];
 /* Categoria do catálogo → categoria da linha. */
 function itemCatOf(catalogCategory) {
   if (catalogCategory === "design") return "design";
@@ -19,18 +17,55 @@ function itemCatOf(catalogCategory) {
   if (catalogCategory === "mao de obra") return "mao de obra";
   return "outro";
 }
-/* Sequência de estados de um trabalho (igual à da base de dados). */
+/* Número de encomenda: «#0012». */
+const orderNo = (ref) => (ref ? `#${ref}` : "");
+/* Sequência de estados de um trabalho (igual à da base de dados): «Em criação» só se há design,
+   «Em produção» só se há algo que não é design, «Em prova» é sempre possível (e pode saltar-se). */
 function jobOrder(job) {
-  if (job.phase === "design" || job.status === "Em criação")
-    return job.has_print === false || (job.items && !job.items.some((i) => i.category === "impressao"))
-      ? ["Em orçamento", "Adjudicado", "Em criação", "Completo", "Entregue"]
-      : ["Em orçamento", "Adjudicado", "Em criação", "Em produção", "Completo", "Entregue"];
-  return ["Em orçamento", "Adjudicado", "Em produção", "Completo", "Entregue"];
+  const items = job.items || [];
+  const design = items.some((i) => i.category === "design") || job.status === "Em criação";
+  const other = !items.length || items.some((i) => i.category !== "design") || job.status === "Em produção";
+  return ["Pedido recebido", "Em orçamento", "Adjudicado", ...(design ? ["Em criação"] : []), "Em prova", ...(other ? ["Em produção"] : []), "Completo", "Entregue"];
 }
+/* Estados para onde um trabalho pode ir a partir do atual (um passo; «Em prova» salta-se). */
+function nextStatuses(job) {
+  const full = jobOrder(job), core = full.filter((x) => x !== "Em prova"), cur = job.status;
+  if (cur === "Cancelado") return { back: "Em orçamento", next: null, cancel: false, reopen: true };
+  const i = full.indexOf(cur);
+  const next = full[i + 1] || null, back = full[i - 1] || null;
+  const skip = cur !== "Em prova" && next === "Em prova" ? core[core.indexOf(cur) + 1] : null;
+  return { back, next, skip: skip && skip !== next ? skip : null, cancel: cur !== "Entregue", reopen: false };
+}
+/* Dias úteis (sem fins de semana nem feriados nacionais) — a validade de um orçamento são 7 dias úteis. */
+function easterISO(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), hh = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - hh - k) % 7, m = Math.floor((a + 11 * hh + 22 * l) / 451);
+  const mon = Math.floor((hh + l - 7 * m + 114) / 31), day = ((hh + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${pad2(mon)}-${pad2(day)}`;
+}
+const _holidayCache = {};
+function holidaysOf(y) {
+  if (_holidayCache[y]) return _holidayCache[y];
+  const easter = easterISO(y);
+  const set = new Set([`${y}-01-01`, `${y}-04-25`, `${y}-05-01`, `${y}-06-10`, `${y}-08-15`, `${y}-10-05`, `${y}-11-01`, `${y}-12-01`, `${y}-12-08`, `${y}-12-25`,
+    addDaysISO(easter, -2), easter, addDaysISO(easter, 60)]);
+  return (_holidayCache[y] = set);
+}
+function isBusinessDay(iso) {
+  const [y, m, d] = iso.split("-").map(Number);
+  const wd = new Date(y, m - 1, d).getDay();
+  return wd !== 0 && wd !== 6 && !holidaysOf(y).has(iso);
+}
+function addBusinessDays(iso, n) {
+  let cur = iso, left = n;
+  while (left > 0) { cur = addDaysISO(cur, 1); if (isBusinessDay(cur)) left--; }
+  return cur;
+}
+const QUOTE_VALID_DAYS = 7;
 const CLIENT_SOURCES = ["formulario", "email", "whatsapp", "telefone", "recomendacao", "redes sociais", "presencial", "outro"];
 const CLIENT_STATUSES = ["lead", "ativo", "recorrente", "inativo"];
 const CATEGORIES = ["impressao", "vinil de recorte", "textil dtf", "redes sociais", "foto e video", "design", "mao de obra", "outro"];
-const QUOTE_STATUSES = ["rascunho", "enviado", "aceite", "recusado"];
 const TASK_STATUSES = ["por fazer", "em curso", "feito"];
 const FILE_KINDS = ["briefing", "arte final", "prova", "contrato", "fatura", "foto", "video", "orçamento", "outro"];
 const PRIORITIES = { 1: "Baixa", 2: "Normal", 3: "Alta", 4: "Urgente" };
@@ -42,9 +77,7 @@ const LABELS = {
   "redes sociais": "Redes sociais", presencial: "Presencial", outro: "Outro",
   lead: "Lead", ativo: "Ativo", recorrente: "Recorrente", inativo: "Inativo",
   outros: "Outros", impressao: "Impressão", "vinil de recorte": "Vinil de Recorte", "textil dtf": "Têxtil DTF", "foto e video": "Foto e vídeo", design: "Design", "mao de obra": "Mão de Obra", "orçamento": "Orçamento",
-  rascunho: "Rascunho", enviado: "Enviado", aceite: "Aceite", recusado: "Recusado",
   "por fazer": "Por fazer", "em curso": "Em curso", feito: "Feito",
-  ativa: "Ativa", pausada: "Pausada", terminada: "Terminada",
   briefing: "Briefing", "arte final": "Arte final", prova: "Prova", contrato: "Contrato",
   fatura: "Fatura", foto: "Foto", video: "Vídeo",
   reuniao: "Reunião", instalacao: "Instalação", visita: "Visita a cliente", entrega: "Entrega",
@@ -53,13 +86,12 @@ const label = (v) => (v == null || v === "" ? "—" : LABELS[v] || v);
 const opts = (values) => values.map((v) => ({ label: label(v), value: v }));
 
 const STATUS_COLORS = {
-  "Em orçamento": ["#efede7", "#5b5851"], Adjudicado: ["#e3eaf4", "#2d4b78"], "Em criação": ["#ebe4f3", "#5a3d80"], "Em produção": ["#f7ebd0", "#85570b"],
+  "Pedido recebido": ["#e8f1f3", "#256071"], "Em orçamento": ["#efede7", "#5b5851"], Adjudicado: ["#e3eaf4", "#2d4b78"], "Em criação": ["#ebe4f3", "#5a3d80"],
+  "Em prova": ["#f6e3ee", "#8a2f66"], "Em produção": ["#f7ebd0", "#85570b"], Cancelado: ["#f3dedb", "#8f2d1f"],
   Completo: ["#dbeee3", "#24604a"], Entregue: ["#e6e4df", "#3d3b36"], "Stand-by": ["#e6e3f1", "#4a3f86"],
-  rascunho: ["#efede7", "#5b5851"], enviado: ["#e3eaf4", "#2d4b78"], aceite: ["#dbeee3", "#24604a"], recusado: ["#f3dedb", "#8f2d1f"],
   reuniao: ["#e3eaf4", "#2d4b78"], instalacao: ["#f7ebd0", "#85570b"], visita: ["#dbeee3", "#24604a"], entrega: ["#e6e4df", "#3d3b36"],
   lead: ["#efede7", "#5b5851"], ativo: ["#dbeee3", "#24604a"], recorrente: ["#e3eaf4", "#2d4b78"], inativo: ["#e6e4df", "#77746c"],
   "por fazer": ["#efede7", "#5b5851"], "em curso": ["#f7ebd0", "#85570b"], feito: ["#dbeee3", "#24604a"],
-  ativa: ["#dbeee3", "#24604a"], pausada: ["#f7ebd0", "#85570b"], terminada: ["#e6e4df", "#77746c"],
 };
 
 const COMPANY = {
@@ -135,15 +167,14 @@ function numText(v, dec = 2) {
    líquido = floor((qtd*100*preço + 50) / 100) ; IVA = floor((líquido*taxa*100 + 5000) / 10000). */
 const lineNet = (qty, unitCents) => Math.floor((Math.round(qty * 100) * unitCents + 50) / 100);
 const lineVat = (net, rate) => Math.floor((net * Math.round(rate * 100) + 5000) / 10000);
-function totalsOf(lines, withCost) {
-  let net = 0, vat = 0, cost = 0;
+function totalsOf(lines) {
+  let net = 0, vat = 0;
   for (const l of lines) {
     const n = lineNet(l.quantity, l.unit_price_cents);
     net += n;
     vat += lineVat(n, l.vat_rate);
-    if (withCost) cost += lineNet(l.quantity, l.unit_cost_cents || 0);
   }
-  return { net_cents: net, vat_cents: vat, gross_cents: net + vat, cost_cents: cost, margin_cents: net - cost };
+  return { net_cents: net, vat_cents: vat, gross_cents: net + vat };
 }
 
 
@@ -386,7 +417,7 @@ function friendly(e) {
   const m = (e && (e.message || e.error_description)) || String(e);
   if (/Failed to fetch|NetworkError|Load failed|network/i.test(m)) return "Sem ligação à internet (ou ao Supabase). Tente outra vez daqui a pouco.";
   if (/JWT|expired|not authenticated/i.test(m)) return "A sessão expirou. Recarregue a página e volte a entrar.";
-  if (/violates foreign key constraint/i.test(m)) return "Não é possível apagar: há trabalhos, orçamentos ou avenças ligados a este registo.";
+  if (/violates foreign key constraint/i.test(m)) return "Não é possível apagar: há trabalhos ligados a este registo.";
   if (/permission denied|row-level security/i.test(m)) return "Sem permissão: este email não está na lista de pessoas autorizadas.";
   if (/violates unique constraint/i.test(m)) return "Já existe um registo igual.";
   return m;
@@ -408,12 +439,9 @@ const API = {
   clientOverview: (id) => rpc("wp_client_overview", { p_id: id }),
   jobs: (client) => rpc("wp_list_jobs", { p_client: client ?? null }),
   job: (id) => rpc("wp_get_job", { p_id: id }),
-  quotes: (client) => rpc("wp_list_quotes", { p_client: client ?? null }),
-  quote: (id) => rpc("wp_get_quote", { p_id: id }),
   tasks: (assignee, showDone) => rpc("wp_list_tasks", { p_assignee: assignee ?? null, p_show_done: !!showDone }),
-  retainers: () => rpc("wp_list_retainers", { p_client: null }),
   catalog: (activeOnly) => rpc("wp_list_catalog", { p_active_only: !!activeOnly }),
-  files: (client, job, quote) => rpc("wp_list_files", { p_client: client ?? null, p_job: job ?? null, p_quote: quote ?? null }),
+  files: (client, job) => rpc("wp_list_files", { p_client: client ?? null, p_job: job ?? null }),
   events: (from, to, client, job) => rpc("wp_list_events", { p_from: from ?? null, p_to: to ?? null, p_client: client ?? null, p_job: job ?? null }),
   home: (me) => rpc("wp_home", { p_today: todayISO(), p_days: 7, p_me: me ?? null }),
   dump: () => rpc("wp_dump"),
@@ -423,10 +451,7 @@ const API = {
   markJobPaid: (id) => rpc("wp_mark_job_paid", { p_id: id }),
   completeTask: (id) => rpc("wp_complete_task", { p_id: id, p_today: todayISO() }),
   reopenTask: (id) => rpc("wp_reopen_task", { p_id: id }),
-  saveQuote: (data, lines) => rpc("wp_save_quote", { p_data: data, p_lines: lines, p_today: todayISO() }),
-  setQuoteStatus: (id, st) => rpc("wp_set_quote_status", { p_id: id, p_status: st }),
-  deleteQuote: (id) => rpc("wp_delete_quote", { p_id: id }),
-  deleteJob: (id, withQuote) => rpc("wp_delete_job", { p_id: id, p_delete_quote: !!withQuote }),
+  deleteJob: (id) => rpc("wp_delete_job", { p_id: id }),
   deleteClient: (id) => rpc("wp_delete_client", { p_id: id }),
   rolls: () => rpc("wp_list_rolls"),
   vinyls: () => rpc("wp_list_vinyls"),
@@ -434,15 +459,9 @@ const API = {
   calcSettings: () => rpc("wp_get_calc"),
   saveCalcSettings: (data) => rpc("wp_save_calc", { p_data: data }),
   setGoal: (cents, month) => rpc("wp_set_goal", { p_cents: cents, p_month: month || null, p_today: todayISO() }),
-  setDesignProof: (id, st) => rpc("wp_set_design_proof", { p_id: id, p_state: st }),
   setHold: (id, hold) => rpc("wp_set_hold", { p_id: id, p_hold: hold, p_today: todayISO() }),
-  startPrint: (id, status, owner) => rpc("wp_start_print", { p_id: id, p_status: status, p_owner: owner ?? null }),
-  setPrintProof: (id, st) => rpc("wp_set_print_proof", { p_id: id, p_state: st }),
   monthReport: (month) => rpc("wp_month_report", { p_month: month, p_today: todayISO() }),
-  acceptQuote: (id, v) => rpc("wp_accept_quote", {
-    p_id: id, p_title: v.title, p_category: null, p_due: v.due_date, p_owner: v.owner_id, p_priority: v.priority, p_today: todayISO(),
-  }),
   saveJob: (data, items) => rpc("wp_save_job", { p_data: data, p_items: items, p_today: todayISO() }),
   setJobStatus: (id, st) => rpc("wp_set_job_status", { p_id: id, p_status: st, p_today: todayISO() }),
-  duplicateJob: (id, title, due) => rpc("wp_duplicate_job", { p_id: id, p_title: title || "", p_due: due, p_today: todayISO() }),
+  duplicateJob: (id, due) => rpc("wp_duplicate_job", { p_id: id, p_due: due, p_today: todayISO() }),
 };

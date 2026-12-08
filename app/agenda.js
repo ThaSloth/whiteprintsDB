@@ -1,6 +1,6 @@
 "use strict";
 /* =============================================================================
-   whiteprints · Agenda: reuniões, instalações, visitas, entregas
+   whiteprints · Agenda e Tarefas (uma só página): calendário à esquerda, tarefas à direita
    Datas e horas «flutuantes» (a hora que se escreve é a hora local de quem vê) — como as duas pessoas
    estão em Portugal, 14:00 é 14:00 em qualquer dispositivo.
    ============================================================================= */
@@ -35,7 +35,7 @@ function eventWhen(ev) {
   if (!ev.start_time) return `Dia inteiro${days}`;
   return `${fmtTime(ev.start_time)}${ev.end_time ? "–" + fmtTime(ev.end_time) : ""}${days}`;
 }
-const eventSubtitle = (ev) => [ev.location, ev.client_name, ev.job_ref, ev.assignee_name || "Toda a equipa"].filter(Boolean).join(" · ");
+const eventSubtitle = (ev) => [ev.location, ev.client_name, ev.job_ref ? orderNo(ev.job_ref) : null, ev.assignee_name || "Toda a equipa"].filter(Boolean).join(" · ");
 
 /* ---------- ficheiro .ics (Calendário da Apple, Google, Outlook) ---------- */
 const icsEscape = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
@@ -71,7 +71,7 @@ function buildIcs(ev) {
   }
   lines.push(`SUMMARY:${icsEscape(ev.title)}`);
   if (ev.location) lines.push(`LOCATION:${icsEscape(ev.location)}`);
-  const desc = [label(ev.kind), ev.client_name && `Cliente: ${ev.client_name}`, ev.job_ref && `Trabalho: ${ev.job_ref}`,
+  const desc = [label(ev.kind), ev.client_name && `Cliente: ${ev.client_name}`, ev.job_ref && `Trabalho: ${orderNo(ev.job_ref)}`,
     `Quem: ${ev.assignee_name || "Toda a equipa"}`, ev.notes].filter(Boolean).join("\n");
   lines.push(`DESCRIPTION:${icsEscape(desc)}`, "END:VEVENT", "END:VCALENDAR");
   return lines.map(icsFold).join("\r\n") + "\r\n";
@@ -112,7 +112,7 @@ async function editEvent(ev, defaults) {
       { key: "location", label: "Local", placeholder: "Morada ou sítio" },
       { key: "assignee_id", label: "Quem vai", type: "select", none: "Toda a equipa", options: userOptions() },
       { key: "client_id", label: "Cliente", type: "select", none: "—", options: clientOptions(clients) },
-      { key: "job_id", label: "Trabalho", type: "select", none: "—", options: jobs.map((j) => ({ label: `${j.reference} · ${j.title} (${j.client_name})`, value: j.id })) },
+      { key: "job_id", label: "Trabalho", type: "select", none: "—", options: jobs.filter((j) => j.status !== "Cancelado").map((j) => ({ label: `${orderNo(j.reference)} · ${j.client_name}`, value: j.id })) },
       { key: "notes", label: "Notas", type: "textarea" },
     ],
   });
@@ -155,8 +155,8 @@ function buildAgendaItems(f, r, events, jobs, tasks) {
     }
   }
   for (const j of jobs) {
-    if (j.status === "Entregue" || !j.due_date || (who && j.owner_id && j.owner_id !== who)) continue;
-    push(j.due_date, { type: "job", j, cls: "k-job", sort: "2", text: `Prazo · ${j.reference} ${j.title}` });
+    if (j.status === "Entregue" || j.status === "Cancelado" || j.on_hold || !j.due_date || (who && j.owner_id && j.owner_id !== who)) continue;
+    push(j.due_date, { type: "job", j, cls: "k-job", sort: "2", text: `${orderNo(j.reference)} ${j.client_name}`, due: true });
   }
   for (const t of tasks) {
     if (t.status === "feito" || !t.due_date || (who && t.assignee_id && t.assignee_id !== who)) continue;
@@ -223,13 +223,48 @@ async function pageAgenda(root) {
       h("h3", { class: "section" }, `${longDate(day)}${day === today ? "  ·  hoje" : ""}`),
       h("div", { class: "rows" }, by[day].map((it) => {
         const sub = it.type === "event" ? eventSubtitle(it.ev) : it.type === "job" ? [it.j.client_name, it.j.status].filter(Boolean).join(" · ")
-          : [it.t.client_name, it.t.job_ref].filter(Boolean).join(" · ");
+          : [it.t.client_name, it.t.job_ref ? orderNo(it.t.job_ref) : null].filter(Boolean).join(" · ");
         const when = it.type === "event" ? eventWhen(it.ev) : it.type === "job" ? "Prazo" : "Tarefa";
         return h("div", { class: "row-card", tabindex: 0, onclick: () => open(it), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(it); } },
-          h("span", { class: `cal-when ${it.cls}` }, when), h("div", { class: "grow" }, h("b", {}, it.type === "event" ? it.ev.title : it.text.replace(/^(Prazo · |☐ )/, "")),
+          h("span", { class: `cal-when ${it.cls}` }, when), h("div", { class: "grow" }, h("b", {}, it.type === "event" ? it.ev.title : it.text.replace(/^☐ /, "")),
             sub ? h("div", { class: "muted" }, sub) : null), it.type === "event" ? pill(it.ev.kind) : null);
       })))))
       : emptyNote("Nada agendado neste período. Use «+ Novo evento» para marcar uma reunião, visita ou instalação.");
   }
-  root.append(pageHeader("Agenda", btn("+ Novo evento", () => newOn(today >= r.from && today <= r.to ? today : f.date), "primary")), bar, legend, view);
+  root.append(pageHeader("Agenda e Tarefas",
+    btn("+ Nova tarefa", async () => { if (await editTask(null)) refresh(); }),
+    btn("+ Novo evento", () => newOn(today >= r.from && today <= r.to ? today : f.date), "primary")),
+    h("div", { class: "ag-split" },
+      h("div", { class: "ag-cal" }, bar, legend, view),
+      await tasksPanel()));
+}
+
+/* Painel de tarefas (à direita do calendário; por baixo no telemóvel). */
+async function tasksPanel() {
+  const t = F.tasks, box = h("aside", { class: "ag-tasks card", "aria-label": "Tarefas" });
+  const list = h("div", { class: "task-list" });
+  const load = async () => {
+    const assignee = t.who === "me" ? (S.me && S.me.id) : t.who === "all" ? null : Number(t.who);
+    const rows = (await API.tasks(assignee, t.done)).filter((x) => matches(t.q, x.title, x.description, x.client_name, x.job_ref));
+    clear(list);
+    if (!rows.length) { list.append(emptyNote("Sem tarefas. Marque o que tem para fazer com «+ Nova tarefa».")); return; }
+    rows.forEach((x) => {
+      const late = x.status !== "feito" && x.due_date && daysBetween(todayISO(), x.due_date) < 0;
+      list.append(h("div", { class: "row-card task-row", tabindex: 0, "data-task": x.id, onclick: async (e) => { if (!e.target.closest("input")) { if (await editTask(x)) refresh(); } },
+        onkeydown: async (e) => { if (e.key === "Enter" && e.target === e.currentTarget && (await editTask(x))) refresh(); } },
+        h("input", { type: "checkbox", checked: x.status === "feito", title: x.status === "feito" ? "Reabrir" : "Marcar como feita", "aria-label": "Concluir ou reabrir",
+          onchange: async () => { if ((await run(() => (x.status === "feito" ? API.reopenTask(x.id) : API.completeTask(x.id)))).ok) refresh(); } }),
+        h("div", { class: "grow" }, h("b", { class: x.status === "feito" ? "muted" : "" }, x.title),
+          h("div", { class: "muted" }, [x.client_name, x.job_ref ? orderNo(x.job_ref) : null, x.assignee_name].filter(Boolean).join(" · "))),
+        x.status === "feito" ? h("span", { class: "muted" }, `feito ${fmtDate(x.completed_at)}`)
+          : x.due_date ? h("span", { class: late ? "danger b" : "muted" }, `${fmtDate(x.due_date)} · ${dueLabel(x.due_date)}`) : null));
+    });
+  };
+  box.append(h("div", { class: "ag-th" }, h("h2", { class: "serif" }, "Tarefas"), h("div", { class: "spacer" }), btn("+ Nova", async () => { if (await editTask(null)) refresh(); }, "sm")),
+    h("div", { class: "filters" },
+      selectBox([["As minhas", "me"], ["De toda a gente", "all"], ...S.users.map((u) => [`De ${u.name}`, String(u.id)])], t.who, (v) => { t.who = v; load(); }),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: t.done, onchange: (e) => { t.done = e.target.checked; load(); } }), "Mostrar feitas"),
+      searchBox("Pesquisar tarefas…", t.q, (v) => { t.q = v; load(); })), list);
+  await load();
+  return box;
 }

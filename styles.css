@@ -77,7 +77,7 @@ tr.click{cursor:pointer}tr.click:hover{background:var(--select)!important}
 
 /* hoje */
 .greet{font-size:26px}
-.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:16px 0 4px}
+.kpis{display:grid;grid-template-columns:repeat(8,1fr);gap:10px;margin:16px 0 4px}
 .kpi{display:flex;flex-direction:column;align-items:flex-start;gap:0;height:92px;padding:10px 16px;cursor:pointer;font:inherit;color:inherit;text-align:left}
 .kpi:hover{border-color:var(--ink)}.kpi .num{font-size:34px;line-height:48px;height:48px}
 .hgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:20px;align-items:stretch}
@@ -329,3 +329,17 @@ details.calc-details summary{cursor:pointer;font-weight:600}
 .hold-bar{display:flex;align-items:center;gap:12px;background:#efedf8;border:1px solid #d6d1ea;border-radius:12px;padding:10px 14px;margin:6px 0 10px}.hold-bar .grow{flex:1}
 .hold-toggle{cursor:pointer;user-select:none}.held{opacity:.7}
 @media (max-width:860px){.nav-sep{display:none}}
+
+/* ---- Fase 1: Agenda e Tarefas numa página; etiquetas de categoria ---- */
+.ag-split{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:18px;align-items:start}
+.ag-tasks{padding:14px 16px;position:sticky;top:12px}
+.ag-th{display:flex;align-items:center;gap:8px;margin-bottom:6px}.ag-th h2{margin:0;font-size:20px}
+.ag-tasks .filters{flex-direction:column;align-items:stretch;gap:8px;margin:8px 0 10px}
+.task-list{display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow:auto}
+.task-row{padding:8px 10px}
+.tags{display:inline-flex;flex-wrap:wrap;gap:4px}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:#efede7;color:#5b5851;white-space:nowrap}
+.tag.t-design{background:#ebe4f3;color:#5a3d80}.tag.t-impressao{background:#e3eaf4;color:#2d4b78}.tag.t-mao-de-obra{background:#f7ebd0;color:#85570b}
+@media (max-width:1100px){.kpis{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:1100px){.ag-split{grid-template-columns:minmax(0,1fr)}.ag-tasks{position:static}.task-list{max-height:none}}
+@media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}}

@@ -1,5 +1,5 @@
 -- =====================================================================================
--- WHITEPRINTS · configuração da base de dados no Supabase (executar UMA vez)
+-- whiteprints · configuração da base de dados no Supabase (executar UMA vez)
 -- =====================================================================================
 -- Como usar: Supabase → SQL Editor → New query → colar TUDO → Run.
 -- ANTES de correr: crie os utilizadores (Authentication → Users → Add user, com
@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS clients (
     phone       TEXT,
     address     TEXT,
     source      TEXT NOT NULL DEFAULT 'outro'
-                CHECK (source IN ('formulario','whatsapp','telefone','recomendacao','redes sociais','presencial','outro')),
+                CHECK (source IN ('formulario','email','whatsapp','telefone','recomendacao','redes sociais','presencial','outro')),
     status      TEXT NOT NULL DEFAULT 'lead'
                 CHECK (status IN ('lead','ativo','recorrente','inativo')),
     vendus_ref  TEXT,
@@ -67,53 +67,24 @@ CREATE TABLE IF NOT EXISTS catalog_items (
     id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name             TEXT NOT NULL,
     category         TEXT NOT NULL DEFAULT 'outro'
-                     CHECK (category IN ('impressao','textil dtf','redes sociais','foto e video','design','outro')),
+                     CHECK (category IN ('impressao','vinil de recorte','textil dtf','redes sociais','foto e video','design','mao de obra','outro')),
     unit             TEXT NOT NULL DEFAULT 'un',
     unit_price_cents BIGINT NOT NULL DEFAULT 0,
-    vat_rate         NUMERIC(5,2) NOT NULL DEFAULT 23,
+    vat_rate         NUMERIC(5,2) NOT NULL DEFAULT 0,
     description      TEXT,
     active           BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS quotes (
-    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    number       TEXT NOT NULL UNIQUE,
-    client_id    BIGINT NOT NULL REFERENCES clients(id),
-    status       TEXT NOT NULL DEFAULT 'rascunho'
-                 CHECK (status IN ('rascunho','enviado','aceite','recusado')),
-    issued_on    DATE,
-    valid_until  DATE,
-    notes        TEXT,
-    created_by   BIGINT REFERENCES users(id),
-    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
-CREATE TABLE IF NOT EXISTS quote_lines (
-    id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    quote_id         BIGINT NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
-    position         INTEGER NOT NULL DEFAULT 0,
-    description      TEXT NOT NULL,
-    specs            TEXT,
-    quantity         NUMERIC(12,2) NOT NULL DEFAULT 1,
-    unit_price_cents BIGINT NOT NULL DEFAULT 0,
-    vat_rate         NUMERIC(5,2) NOT NULL DEFAULT 23,
-    catalog_item_id  BIGINT REFERENCES catalog_items(id)
-);
-
 CREATE TABLE IF NOT EXISTS jobs (
     id               BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    reference        TEXT NOT NULL UNIQUE,
+    reference        TEXT NOT NULL UNIQUE,          -- número de encomenda: 0001, 0002… (mostra-se «#0001»)
     client_id        BIGINT NOT NULL REFERENCES clients(id),
-    title            TEXT NOT NULL,
     category         TEXT NOT NULL DEFAULT 'outro'
-                     CHECK (category IN ('impressao','textil dtf','redes sociais','foto e video','design','outro')),
-    status           TEXT NOT NULL DEFAULT 'Em orçamento'
-                     CHECK (status IN ('Em orçamento','Adjudicado','Em produção','Completo','Entregue')),
-    priority         INTEGER NOT NULL DEFAULT 2 CHECK (priority BETWEEN 1 AND 4),
+                     CHECK (category IN ('impressao','vinil de recorte','textil dtf','redes sociais','foto e video','design','mao de obra','outro')),
+    status           TEXT NOT NULL DEFAULT 'Em orçamento',
     due_date         DATE,
     delivered_on     DATE,
     owner_id         BIGINT REFERENCES users(id),
-    quote_id         BIGINT REFERENCES quotes(id),
     repeat_of_job_id BIGINT REFERENCES jobs(id),
     invoice_ref      TEXT,
     paid             BOOLEAN NOT NULL DEFAULT FALSE,
@@ -129,22 +100,8 @@ CREATE TABLE IF NOT EXISTS job_items (
     specs            TEXT,
     quantity         NUMERIC(12,2) NOT NULL DEFAULT 1,
     unit_price_cents BIGINT NOT NULL DEFAULT 0,
-    unit_cost_cents  BIGINT NOT NULL DEFAULT 0,
-    vat_rate         NUMERIC(5,2) NOT NULL DEFAULT 23,
-    supplier_id      BIGINT REFERENCES suppliers(id)
-);
-
-CREATE TABLE IF NOT EXISTS retainers (
-    id                  BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    client_id           BIGINT NOT NULL REFERENCES clients(id),
-    name                TEXT NOT NULL,
-    scope               TEXT,
-    monthly_price_cents BIGINT NOT NULL DEFAULT 0,
-    billing_day         INTEGER NOT NULL DEFAULT 1 CHECK (billing_day BETWEEN 1 AND 28),
-    start_on            DATE,
-    end_on              DATE,
-    status              TEXT NOT NULL DEFAULT 'ativa' CHECK (status IN ('ativa','pausada','terminada')),
-    notes               TEXT
+    vat_rate         NUMERIC(5,2) NOT NULL DEFAULT 0,
+    category         TEXT NOT NULL DEFAULT 'outro'
 );
 
 CREATE TABLE IF NOT EXISTS tasks (
@@ -157,7 +114,6 @@ CREATE TABLE IF NOT EXISTS tasks (
     assignee_id   BIGINT REFERENCES users(id),
     job_id        BIGINT REFERENCES jobs(id) ON DELETE CASCADE,
     client_id     BIGINT REFERENCES clients(id) ON DELETE CASCADE,
-    retainer_id   BIGINT REFERENCES retainers(id) ON DELETE CASCADE,
     completed_at  DATE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -177,12 +133,189 @@ CREATE TABLE IF NOT EXISTS files (
     created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE files DROP CONSTRAINT IF EXISTS files_kind_check;
+ALTER TABLE files ADD CONSTRAINT files_kind_check
+    CHECK (kind IN ('briefing','arte final','prova','contrato','fatura','foto','video','orçamento','outro'));
+
+-- IVA por defeito 0 % (somos isentos); os valores já gravados não mudam.
+ALTER TABLE catalog_items ALTER COLUMN vat_rate SET DEFAULT 0;
+ALTER TABLE job_items ALTER COLUMN vat_rate SET DEFAULT 0;
+
+-- Categoria por item (Design / Impressão / Mão de obra / Outro). Bases antigas: acrescenta a coluna.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'job_items' AND column_name = 'category') THEN
+        ALTER TABLE job_items ADD COLUMN category TEXT NOT NULL DEFAULT 'outro';
+        UPDATE job_items i SET category = CASE j.category
+                WHEN 'impressao' THEN 'impressao' WHEN 'vinil de recorte' THEN 'impressao' WHEN 'textil dtf' THEN 'impressao'
+                WHEN 'design' THEN 'design' WHEN 'mao de obra' THEN 'mao de obra' ELSE 'outro' END
+        FROM jobs j WHERE j.id = i.job_id;
+    END IF;
+END $$;
+ALTER TABLE job_items DROP CONSTRAINT IF EXISTS job_items_category_check;
+ALTER TABLE job_items ADD CONSTRAINT job_items_category_check CHECK (category IN ('design','impressao','mao de obra','outro'));
+
+-- Stand-by: o trabalho fica guardado (com o mesmo estado) mas sai das listas e dos números do Hoje.
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS on_hold    BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS hold_since DATE;
+-- Dia em que o orçamento foi feito (a validade de 7 dias úteis conta daqui).
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS quoted_on  DATE;
+
+-- FASE 1 · simplificação (repetível; em bases antigas faz a migração, em bases novas não faz nada):
+--  · orçamentos por aceitar viram trabalhos («Em orçamento»; os recusados ficam «Cancelado»);
+--  · todos os trabalhos passam a ter número 0001, 0002… por ordem de criação;
+--  · o nome do trabalho passa para o início das Notas (menos o nome automático «Cliente — ORC-…»);
+--  · provas, fases, prioridade, custos/fornecedores, orçamentos e avenças deixam de existir.
+ALTER TABLE jobs DROP CONSTRAINT IF EXISTS jobs_status_check;
+DO $$
+BEGIN
+    -- provas enviadas ao cliente passam ao estado «Em prova»
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'design_proof') THEN
+        UPDATE jobs SET status = 'Em prova'
+        WHERE (phase = 'design' AND status = 'Em criação' AND design_proof = 'Prova enviada')
+           OR (phase = 'impressao' AND status = 'Em produção' AND print_proof = 'Apresentada ao cliente');
+    END IF;
+
+    -- orçamentos que ainda não são trabalhos
+    IF to_regclass('public.quotes') IS NOT NULL THEN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'title') THEN
+            ALTER TABLE jobs ALTER COLUMN title DROP NOT NULL;
+        END IF;
+        INSERT INTO jobs (reference, client_id, category, status, quote_id, notes, quoted_on, created_at)
+        SELECT 'Q' || q.id, q.client_id, 'outro', CASE q.status WHEN 'recusado' THEN 'Cancelado' ELSE 'Em orçamento' END,
+               q.id, nullif(q.notes, ''), coalesce(q.issued_on, q.created_at::date), q.created_at
+        FROM quotes q
+        WHERE q.status <> 'aceite' AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.quote_id = q.id);
+        INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, vat_rate, category)
+        SELECT j.id, l.position, l.description, l.specs, l.quantity, l.unit_price_cents, l.vat_rate, l.category
+        FROM jobs j JOIN quote_lines l ON l.quote_id = j.quote_id
+        WHERE j.reference LIKE 'Q%' ORDER BY j.id, l.position, l.id;
+        -- ficheiros ligados a um orçamento passam para o trabalho
+        UPDATE files f SET job_id = j.id FROM jobs j WHERE f.quote_id = j.quote_id AND f.job_id IS NULL;
+    END IF;
+
+    -- o nome antigo vai para as notas
+    IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'jobs' AND column_name = 'title') THEN
+        UPDATE jobs SET notes = CASE
+                WHEN title IS NULL OR btrim(title) = '' OR title LIKE '% — ORC-%' THEN notes
+                WHEN coalesce(btrim(notes), '') = '' THEN title
+                ELSE title || E'\n' || notes END;
+    END IF;
+
+    -- orçamento: quando foi feito (trabalhos que ainda estão em orçamento)
+    UPDATE jobs SET quoted_on = created_at::date WHERE quoted_on IS NULL AND status = 'Em orçamento';
+
+    -- números de encomenda
+    IF EXISTS (SELECT 1 FROM jobs WHERE reference !~ '^[0-9]{4}$') THEN
+        UPDATE jobs j SET reference = lpad(x.n::text, 4, '0')
+        FROM (SELECT id, row_number() OVER (ORDER BY created_at, (reference LIKE 'Q%'), id) AS n FROM jobs) x
+        WHERE x.id = j.id;
+    END IF;
+
+    -- o que deixa de existir
+    ALTER TABLE jobs DROP COLUMN IF EXISTS title;
+    ALTER TABLE jobs DROP COLUMN IF EXISTS priority;
+    ALTER TABLE jobs DROP COLUMN IF EXISTS phase;
+    ALTER TABLE jobs DROP COLUMN IF EXISTS design_proof;
+    ALTER TABLE jobs DROP COLUMN IF EXISTS print_proof;
+    ALTER TABLE jobs DROP COLUMN IF EXISTS quote_id;
+    ALTER TABLE job_items DROP COLUMN IF EXISTS unit_cost_cents;
+    ALTER TABLE job_items DROP COLUMN IF EXISTS supplier_id;
+    ALTER TABLE files DROP COLUMN IF EXISTS quote_id;
+    ALTER TABLE tasks DROP COLUMN IF EXISTS retainer_id;
+    DROP TABLE IF EXISTS quote_lines;
+    DROP TABLE IF EXISTS quotes;
+    DROP TABLE IF EXISTS retainers;
+END $$;
+ALTER TABLE jobs ADD CONSTRAINT jobs_status_check
+    CHECK (status IN ('Pedido recebido','Em orçamento','Adjudicado','Em criação','Em prova','Em produção','Completo','Entregue','Cancelado'));
+
+
+-- Agenda: reuniões, instalações, visitas, entregas... Datas/horas «flutuantes» (hora local de quem vê).
+-- Rolos de papel/material para a Calculadora de grande formato.
+-- Bases já criadas: acrescenta «email» às formas de chegada de um cliente.
+ALTER TABLE clients DROP CONSTRAINT IF EXISTS clients_source_check;
+ALTER TABLE clients ADD CONSTRAINT clients_source_check
+    CHECK (source IN ('formulario','email','whatsapp','telefone','recomendacao','redes sociais','presencial','outro'));
+
+CREATE TABLE IF NOT EXISTS rolls (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name        TEXT NOT NULL,
+    width_m     NUMERIC(7,3) NOT NULL CHECK (width_m > 0),
+    length_m    NUMERIC(9,2) NOT NULL CHECK (length_m > 0),
+    price_cents BIGINT NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+    notes       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO rolls (name, width_m, length_m, price_cents, notes)
+SELECT * FROM (VALUES
+    ('A0 · Papel 0,914 m × 30 m', 0.914, 30, 11000, 'Preço indicado pelo André.'),
+    ('A1 · Papel 0,610 m × 30 m', 0.610, 30, 7341, 'ESTIMATIVA proporcional ao rolo A0: substituir pelo preço real.')
+) v(name, width_m, length_m, price_cents, notes)
+WHERE NOT EXISTS (SELECT 1 FROM rolls);
+
+-- Rolos CAD de partida (uma só vez; depois edite-os ou apague-os à vontade na app).
+INSERT INTO rolls (name, width_m, length_m, price_cents, notes)
+SELECT * FROM (VALUES
+    ('CAD · A0 · Papel 0,914 m × 30 m', 0.914, 30, 2000, 'Rolo para plantas/CAD (cerca de 20 €).'),
+    ('CAD · A1 · Papel 0,610 m × 30 m', 0.610, 30, 1335, 'ESTIMATIVA proporcional ao rolo A0: substituir pelo preço real.')
+) v(name, width_m, length_m, price_cents, notes)
+WHERE NOT EXISTS (SELECT 1 FROM meta WHERE key = 'seed_cad_rolls');
+INSERT INTO meta (key, value) VALUES ('seed_cad_rolls', '1') ON CONFLICT (key) DO NOTHING;
+
+-- Rolos CAD (plantas) — criados só se ainda não existirem (por nome).
+INSERT INTO rolls (name, width_m, length_m, price_cents, notes)
+SELECT v.* FROM (VALUES
+    ('CAD A0 · Papel 0,914 m × 30 m', 0.914, 30, 2000, 'Rolo de referência dos formatos A0 (preço indicado: cerca de 20 €).'),
+    ('CAD A1 · Papel 0,610 m × 30 m', 0.610, 30, 1335, 'ESTIMATIVA proporcional ao rolo CAD A0: substituir pelo preço real. Rolo de referência de A1, A2 e A3.')
+) v(name, width_m, length_m, price_cents, notes)
+WHERE NOT EXISTS (SELECT 1 FROM rolls r WHERE r.name = v.name);
+
+-- Vinil de recorte: cada vinil tem largura e custo por m².
+CREATE TABLE IF NOT EXISTS vinyls (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name        TEXT NOT NULL,
+    width_m     NUMERIC(7,3) NOT NULL CHECK (width_m > 0),
+    cost_m2_cents BIGINT NOT NULL DEFAULT 0 CHECK (cost_m2_cents >= 0),
+    notes       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Fita de transferência: rolo com largura, comprimento e preço (o custo por m² calcula-se).
+CREATE TABLE IF NOT EXISTS tapes (
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name        TEXT NOT NULL,
+    width_m     NUMERIC(7,3) NOT NULL CHECK (width_m > 0),
+    length_m    NUMERIC(9,2) NOT NULL CHECK (length_m > 0),
+    price_cents BIGINT NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+    notes       TEXT,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title        TEXT NOT NULL,
+    kind         TEXT NOT NULL DEFAULT 'reuniao'
+                 CHECK (kind IN ('reuniao','instalacao','visita','entrega','outro')),
+    start_on     DATE NOT NULL,
+    start_time   TIME,                       -- vazio = dia inteiro
+    end_on       DATE,                       -- vazio = no mesmo dia
+    end_time     TIME,
+    location     TEXT,
+    client_id    BIGINT REFERENCES clients(id) ON DELETE SET NULL,
+    job_id       BIGINT REFERENCES jobs(id) ON DELETE SET NULL,
+    assignee_id  BIGINT REFERENCES users(id),  -- vazio = toda a equipa
+    notes        TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CHECK (end_on IS NULL OR end_on >= start_on)
+);
+CREATE INDEX IF NOT EXISTS idx_events_start ON events(start_on);
+
 CREATE INDEX IF NOT EXISTS idx_jobs_status_due   ON jobs(status, due_date);
 CREATE INDEX IF NOT EXISTS idx_jobs_client       ON jobs(client_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_status_due  ON tasks(status, due_date);
 CREATE INDEX IF NOT EXISTS idx_files_client      ON files(client_id);
 CREATE INDEX IF NOT EXISTS idx_files_job         ON files(job_id);
-CREATE INDEX IF NOT EXISTS idx_quotes_client     ON quotes(client_id);
 
 INSERT INTO meta (key, value) VALUES ('schema_version', 'web-1') ON CONFLICT (key) DO NOTHING;
 
@@ -230,42 +363,27 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     );
 $$;
 
--- Numeração sequencial por ano: ORC-2026-001, T-2026-001.
-CREATE OR REPLACE FUNCTION wp_next_number(p_table text, p_col text, p_prefix text, p_today date) RETURNS text
+-- Número de encomenda: 4 algarismos, só números (0001, 0002…). Mostra-se «#0001».
+DROP FUNCTION IF EXISTS wp_next_number(text, text, text, date);
+CREATE OR REPLACE FUNCTION wp_next_job_number() RETURNS text
 LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE
-    v_stem text := p_prefix || '-' || extract(year FROM p_today)::int || '-';
-    v_n integer;
+DECLARE v_n integer;
 BEGIN
-    IF (p_table, p_col) NOT IN (('quotes', 'number'), ('jobs', 'reference')) THEN
-        RAISE EXCEPTION 'Numeração não suportada';
-    END IF;
-    PERFORM pg_advisory_xact_lock(hashtext(p_table || p_col));
-    EXECUTE format('SELECT coalesce(max(substr(%I, $1)::integer), 0) FROM %I WHERE %I LIKE $2', p_col, p_table, p_col)
-        INTO v_n USING length(v_stem) + 1, v_stem || '%';
-    RETURN v_stem || lpad((v_n + 1)::text, 3, '0');
+    PERFORM pg_advisory_xact_lock(hashtext('jobs_reference'));
+    SELECT coalesce(max(reference::integer), 0) + 1 INTO v_n FROM jobs WHERE reference ~ '^[0-9]{1,9}$';
+    RETURN CASE WHEN v_n < 10000 THEN lpad(v_n::text, 4, '0') ELSE v_n::text END;
 END $$;
 
--- Insere linhas (orçamento ou trabalho) a partir de uma lista JSON.
-CREATE OR REPLACE FUNCTION wp_insert_lines(p_kind text, p_parent bigint, p_lines jsonb) RETURNS void
-LANGUAGE plpgsql SET search_path = public AS $$
-BEGIN
-    IF p_kind = 'quote_lines' THEN
-        INSERT INTO quote_lines (quote_id, position, description, specs, quantity, unit_price_cents, vat_rate, catalog_item_id)
-        SELECT p_parent, (e.ord - 1)::int, r.description, nullif(r.specs, ''), coalesce(r.quantity, 1),
-               coalesce(r.unit_price_cents, 0), coalesce(r.vat_rate, 23), r.catalog_item_id
-        FROM jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) WITH ORDINALITY AS e(obj, ord),
-             LATERAL jsonb_populate_record(null::quote_lines, e.obj) AS r;
-    ELSIF p_kind = 'job_items' THEN
-        INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, unit_cost_cents, vat_rate, supplier_id)
-        SELECT p_parent, (e.ord - 1)::int, r.description, nullif(r.specs, ''), coalesce(r.quantity, 1),
-               coalesce(r.unit_price_cents, 0), coalesce(r.unit_cost_cents, 0), coalesce(r.vat_rate, 23), r.supplier_id
-        FROM jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) WITH ORDINALITY AS e(obj, ord),
-             LATERAL jsonb_populate_record(null::job_items, e.obj) AS r;
-    ELSE
-        RAISE EXCEPTION 'Tipo de linhas inválido';
-    END IF;
-END $$;
+-- Insere as linhas de um trabalho a partir de uma lista JSON.
+DROP FUNCTION IF EXISTS wp_insert_lines(text, bigint, jsonb);
+CREATE OR REPLACE FUNCTION wp_insert_job_items(p_job bigint, p_lines jsonb) RETURNS void
+LANGUAGE sql SET search_path = public AS $$
+    INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, vat_rate, category)
+    SELECT p_job, (e.ord - 1)::int, r.description, nullif(r.specs, ''), coalesce(r.quantity, 1),
+           coalesce(r.unit_price_cents, 0), coalesce(r.vat_rate, 0), coalesce(r.category, 'outro')
+    FROM jsonb_array_elements(coalesce(p_lines, '[]'::jsonb)) WITH ORDINALITY AS e(obj, ord),
+         LATERAL jsonb_populate_record(null::job_items, e.obj) AS r;
+$$;
 
 -- ---- leitura --------------------------------------------------------------------------
 
@@ -279,7 +397,7 @@ LANGUAGE sql STABLE SET search_path = public AS $$
     SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY lower(x.name)), '[]'::jsonb)
     FROM (
         SELECT c.*,
-               (SELECT count(*) FROM jobs j WHERE j.client_id = c.id AND j.status <> 'Entregue') AS open_jobs,
+               (SELECT count(*) FROM jobs j WHERE j.client_id = c.id AND j.status NOT IN ('Entregue', 'Cancelado')) AS open_jobs,
                (SELECT count(*) FROM jobs j WHERE j.client_id = c.id) AS total_jobs
         FROM clients c
         WHERE coalesce(btrim(p_search), '') = ''
@@ -288,40 +406,30 @@ LANGUAGE sql STABLE SET search_path = public AS $$
     ) x;
 $$;
 
+-- Total com IVA de um trabalho (mesmo arredondamento da app)
+CREATE OR REPLACE FUNCTION wp_job_gross(p_id bigint) RETURNS bigint
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(sum(n.net + floor((n.net * round(i.vat_rate * 100) + 5000) / 10000)), 0)::bigint
+    FROM job_items i,
+         LATERAL (SELECT floor((round(i.quantity * 100) * i.unit_price_cents + 50) / 100)::bigint AS net) n
+    WHERE i.job_id = p_id;
+$$;
+
 CREATE OR REPLACE FUNCTION wp_list_jobs(p_client bigint DEFAULT NULL) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = public AS $$
-    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date NULLS LAST, x.priority DESC, x.id DESC), '[]'::jsonb)
+    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date NULLS LAST, x.id DESC), '[]'::jsonb)
     FROM (
         SELECT j.*, c.name AS client_name, u.name AS owner_name,
-               coalesce((SELECT sum(round(i.quantity * i.unit_price_cents)) FROM job_items i WHERE i.job_id = j.id), 0)::bigint AS net_cents
+               coalesce((SELECT sum(round(i.quantity * i.unit_price_cents)) FROM job_items i WHERE i.job_id = j.id), 0)::bigint AS net_cents,
+               wp_job_gross(j.id) AS gross_cents,
+               coalesce((SELECT jsonb_agg(DISTINCT i.category) FROM job_items i WHERE i.job_id = j.id), '[]'::jsonb) AS cats
         FROM jobs j JOIN clients c ON c.id = j.client_id LEFT JOIN users u ON u.id = j.owner_id
         WHERE p_client IS NULL OR j.client_id = p_client
     ) x;
 $$;
 
-CREATE OR REPLACE FUNCTION wp_list_quotes(p_client bigint DEFAULT NULL) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path = public AS $$
-    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.id DESC), '[]'::jsonb)
-    FROM (
-        SELECT q.*, c.name AS client_name,
-               coalesce((SELECT sum(round(l.quantity * l.unit_price_cents)
-                                    + round(round(l.quantity * l.unit_price_cents) * l.vat_rate / 100))
-                         FROM quote_lines l WHERE l.quote_id = q.id), 0)::bigint AS gross_cents,
-               (SELECT j.id FROM jobs j WHERE j.quote_id = q.id LIMIT 1) AS job_id,
-               (SELECT j.reference FROM jobs j WHERE j.quote_id = q.id LIMIT 1) AS job_ref
-        FROM quotes q JOIN clients c ON c.id = q.client_id
-        WHERE p_client IS NULL OR q.client_id = p_client
-    ) x;
-$$;
-
-CREATE OR REPLACE FUNCTION wp_list_retainers(p_client bigint DEFAULT NULL) RETURNS jsonb
-LANGUAGE sql STABLE SET search_path = public AS $$
-    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY (x.status = 'terminada'), lower(x.client_name), x.id), '[]'::jsonb)
-    FROM (
-        SELECT r.*, c.name AS client_name FROM retainers r JOIN clients c ON c.id = r.client_id
-        WHERE p_client IS NULL OR r.client_id = p_client
-    ) x;
-$$;
+DROP FUNCTION IF EXISTS wp_list_quotes(bigint);
+DROP FUNCTION IF EXISTS wp_list_retainers(bigint);
 
 CREATE OR REPLACE FUNCTION wp_list_catalog(p_active_only boolean DEFAULT false) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = public AS $$
@@ -329,6 +437,8 @@ LANGUAGE sql STABLE SET search_path = public AS $$
     FROM catalog_items c WHERE NOT p_active_only OR c.active;
 $$;
 
+DROP FUNCTION IF EXISTS wp_list_files(bigint, bigint);
+DROP FUNCTION IF EXISTS wp_list_files(bigint, bigint, bigint);
 CREATE OR REPLACE FUNCTION wp_list_files(p_client bigint DEFAULT NULL, p_job bigint DEFAULT NULL) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = public AS $$
     SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.created_at DESC, x.id DESC), '[]'::jsonb)
@@ -343,11 +453,28 @@ CREATE OR REPLACE FUNCTION wp_list_tasks(p_assignee bigint DEFAULT NULL, p_show_
 LANGUAGE sql STABLE SET search_path = public AS $$
     SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY (x.status = 'feito'), x.due_date NULLS LAST, x.priority DESC, x.id), '[]'::jsonb)
     FROM (
-        SELECT t.*, u.name AS assignee_name, j.reference AS job_ref, j.title AS job_title,
+        SELECT t.*, u.name AS assignee_name, j.reference AS job_ref,
                coalesce(c.name, jc.name) AS client_name
         FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN jobs j ON j.id = t.job_id
              LEFT JOIN clients c ON c.id = t.client_id LEFT JOIN clients jc ON jc.id = j.client_id
         WHERE (p_assignee IS NULL OR t.assignee_id = p_assignee) AND (p_show_done OR t.status <> 'feito')
+    ) x;
+$$;
+
+CREATE OR REPLACE FUNCTION wp_list_events(p_from date DEFAULT NULL, p_to date DEFAULT NULL,
+                                          p_client bigint DEFAULT NULL, p_job bigint DEFAULT NULL) RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.start_on, x.start_time NULLS FIRST, x.id), '[]'::jsonb)
+    FROM (
+        SELECT e.*, c.name AS client_name, j.reference AS job_ref, u.name AS assignee_name
+        FROM events e
+             LEFT JOIN jobs j ON j.id = e.job_id
+             LEFT JOIN clients c ON c.id = coalesce(e.client_id, j.client_id)
+             LEFT JOIN users u ON u.id = e.assignee_id
+        WHERE (p_from IS NULL OR coalesce(e.end_on, e.start_on) >= p_from)
+          AND (p_to IS NULL OR e.start_on <= p_to)
+          AND (p_client IS NULL OR c.id = p_client)
+          AND (p_job IS NULL OR e.job_id = p_job)
     ) x;
 $$;
 
@@ -361,8 +488,7 @@ BEGIN
         'client', v_client,
         'contacts', (SELECT coalesce(jsonb_agg(to_jsonb(k) ORDER BY k.is_primary DESC, k.name), '[]'::jsonb) FROM contacts k WHERE k.client_id = p_id),
         'jobs', wp_list_jobs(p_id),
-        'quotes', wp_list_quotes(p_id),
-        'retainers', wp_list_retainers(p_id),
+        'events', wp_list_events(NULL, NULL, p_id, NULL),
         'billed_net_cents', (SELECT coalesce(sum(round(i.quantity * i.unit_price_cents)), 0)::bigint
                              FROM jobs j JOIN job_items i ON i.job_id = j.id
                              WHERE j.client_id = p_id AND j.status = 'Entregue')
@@ -375,8 +501,8 @@ DECLARE v_job jsonb;
 BEGIN
     SELECT x INTO v_job FROM (
         SELECT to_jsonb(j) || jsonb_build_object(
-            'client_name', c.name,
-            'quote_number', (SELECT q.number FROM quotes q WHERE q.id = j.quote_id),
+            'client_name', c.name, 'client_email', c.email, 'client_phone', c.phone,
+            'client_address', c.address, 'client_tax_id', c.tax_id,
             'repeat_ref', (SELECT r.reference FROM jobs r WHERE r.id = j.repeat_of_job_id)) AS x
         FROM jobs j JOIN clients c ON c.id = j.client_id WHERE j.id = p_id
     ) s;
@@ -386,25 +512,11 @@ BEGIN
         'tasks', (SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY (t.status = 'feito'), t.due_date NULLS LAST, t.id), '[]'::jsonb)
                   FROM (SELECT t0.*, u.name AS assignee_name FROM tasks t0 LEFT JOIN users u ON u.id = t0.assignee_id
                         WHERE t0.job_id = p_id) t),
-        'files', wp_list_files(NULL, p_id));
+        'files', wp_list_files(NULL, p_id),
+        'events', wp_list_events(NULL, NULL, NULL, p_id));
 END $$;
 
-CREATE OR REPLACE FUNCTION wp_get_quote(p_id bigint) RETURNS jsonb
-LANGUAGE plpgsql STABLE SET search_path = public AS $$
-DECLARE v_q jsonb;
-BEGIN
-    SELECT x INTO v_q FROM (
-        SELECT to_jsonb(q) || jsonb_build_object(
-            'client_name', c.name, 'client_email', c.email, 'client_phone', c.phone,
-            'client_address', c.address, 'client_tax_id', c.tax_id,
-            'job_id', (SELECT j.id FROM jobs j WHERE j.quote_id = q.id LIMIT 1),
-            'job_ref', (SELECT j.reference FROM jobs j WHERE j.quote_id = q.id LIMIT 1)) AS x
-        FROM quotes q JOIN clients c ON c.id = q.client_id WHERE q.id = p_id
-    ) s;
-    IF v_q IS NULL THEN RAISE EXCEPTION 'Orçamento % não existe', p_id; END IF;
-    RETURN v_q || jsonb_build_object(
-        'lines', (SELECT coalesce(jsonb_agg(to_jsonb(l) ORDER BY l.position, l.id), '[]'::jsonb) FROM quote_lines l WHERE l.quote_id = p_id));
-END $$;
+DROP FUNCTION IF EXISTS wp_get_quote(bigint);
 
 -- Ecrã «Hoje»: atrasos, próximos dias, contagem por estado e tarefas de quem está a usar a app.
 CREATE OR REPLACE FUNCTION wp_home(p_today date, p_days integer DEFAULT 7, p_me bigint DEFAULT NULL) RETURNS jsonb
@@ -414,9 +526,9 @@ DECLARE
     v_jobs jsonb;
     v_tasks jsonb;
 BEGIN
-    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date, x.priority DESC), '[]'::jsonb) INTO v_jobs
+    SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date, x.id), '[]'::jsonb) INTO v_jobs
     FROM (SELECT j.*, c.name AS client_name FROM jobs j JOIN clients c ON c.id = j.client_id
-          WHERE j.status <> 'Entregue' AND j.due_date IS NOT NULL AND j.due_date <= v_limit) x;
+          WHERE j.status NOT IN ('Entregue', 'Cancelado') AND NOT j.on_hold AND j.due_date IS NOT NULL AND j.due_date <= v_limit) x;
     SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date, x.priority DESC), '[]'::jsonb) INTO v_tasks
     FROM (SELECT t.*, u.name AS assignee_name, j.reference AS job_ref, coalesce(c.name, jc.name) AS client_name
           FROM tasks t LEFT JOIN users u ON u.id = t.assignee_id LEFT JOIN jobs j ON j.id = t.job_id
@@ -427,8 +539,28 @@ BEGIN
         'due_jobs',     (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(v_jobs) e WHERE (e ->> 'due_date')::date >= p_today),
         'overdue_tasks',(SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(v_tasks) e WHERE (e ->> 'due_date')::date < p_today),
         'due_tasks',    (SELECT coalesce(jsonb_agg(e), '[]'::jsonb) FROM jsonb_array_elements(v_tasks) e WHERE (e ->> 'due_date')::date >= p_today),
-        'counts', (SELECT jsonb_object_agg(s.st, (SELECT count(*) FROM jobs j WHERE j.status = s.st))
-                   FROM (VALUES ('Em orçamento'), ('Adjudicado'), ('Em produção'), ('Completo'), ('Entregue')) AS s(st)),
+        'unpaid_jobs', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.ready_on NULLS LAST, x.id), '[]'::jsonb)
+                        FROM (SELECT j.*, c.name AS client_name, wp_job_gross(j.id) AS gross_cents
+                              FROM jobs j JOIN clients c ON c.id = j.client_id
+                              WHERE j.status IN ('Completo', 'Entregue') AND NOT j.paid) x),
+        -- Faturado no mês: total (com IVA) dos trabalhos que passaram a Completo/Entregue neste mês.
+        'month_billed_cents', coalesce((SELECT sum(wp_job_gross(j.id)) FROM jobs j
+                              WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= date_trunc('month', p_today)::date
+                                AND j.ready_on < (date_trunc('month', p_today) + interval '1 month')::date), 0),
+        'month_goal_cents', wp_goal_for(p_today),
+        -- Mês anterior (para a faixa de comparação): total, até ao mesmo dia e objetivo desse mês.
+        'prev_month', (date_trunc('month', p_today) - interval '1 month')::date,
+        'prev_billed_cents', wp_billed((date_trunc('month', p_today) - interval '1 month')::date, date_trunc('month', p_today)::date),
+        'prev_billed_same_day_cents', wp_billed((date_trunc('month', p_today) - interval '1 month')::date,
+            least((date_trunc('month', p_today) - interval '1 month')::date + extract(day FROM p_today)::int, date_trunc('month', p_today)::date)),
+        'prev_goal_cents', wp_goal_for((date_trunc('month', p_today) - interval '1 month')::date),
+        -- Trabalhos que estão «Em prova» (à espera de resposta do cliente).
+        'in_proof', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date NULLS LAST, x.id), '[]'::jsonb)
+                     FROM (SELECT j.*, c.name AS client_name FROM jobs j JOIN clients c ON c.id = j.client_id
+                           WHERE j.status = 'Em prova' AND NOT j.on_hold) x),
+        'events', wp_list_events(p_today, v_limit, NULL, NULL),
+        'counts', (SELECT jsonb_object_agg(s.st, (SELECT count(*) FROM jobs j WHERE j.status = s.st AND NOT j.on_hold))
+                   FROM (VALUES ('Pedido recebido'), ('Em orçamento'), ('Adjudicado'), ('Em criação'), ('Em prova'), ('Em produção'), ('Completo'), ('Entregue')) AS s(st)),
         'mine', CASE WHEN p_me IS NULL THEN '[]'::jsonb ELSE wp_list_tasks(p_me, false) END);
 END $$;
 
@@ -437,8 +569,8 @@ CREATE OR REPLACE FUNCTION wp_dump() RETURNS jsonb
 LANGUAGE plpgsql STABLE SET search_path = public AS $$
 DECLARE v_res jsonb := '{}'::jsonb; v_t text; v_rows jsonb;
 BEGIN
-    FOREACH v_t IN ARRAY ARRAY['users','clients','contacts','suppliers','catalog_items','quotes','quote_lines',
-                               'jobs','job_items','retainers','tasks','files'] LOOP
+    FOREACH v_t IN ARRAY ARRAY['users','clients','contacts','suppliers','catalog_items',
+                               'jobs','job_items','tasks','files','events','rolls','vinyls','tapes'] LOOP
         EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.id), ''[]''::jsonb) FROM %I t', v_t) INTO v_rows;
         v_res := v_res || jsonb_build_object(v_t, v_rows);
     END LOOP;
@@ -457,7 +589,7 @@ DECLARE
     v_sets text;
     v_res jsonb;
 BEGIN
-    IF p_table NOT IN ('clients', 'contacts', 'suppliers', 'catalog_items', 'retainers', 'tasks', 'files') THEN
+    IF p_table NOT IN ('clients', 'contacts', 'suppliers', 'catalog_items', 'tasks', 'files', 'events', 'rolls', 'vinyls', 'tapes') THEN
         RAISE EXCEPTION 'Tabela não permitida: %', p_table;
     END IF;
     SELECT array_agg(c.column_name::text ORDER BY c.ordinal_position) INTO v_cols
@@ -487,7 +619,7 @@ END $$;
 CREATE OR REPLACE FUNCTION wp_delete(p_table text, p_id bigint) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
-    IF p_table NOT IN ('clients', 'contacts', 'tasks') THEN
+    IF p_table NOT IN ('clients', 'contacts', 'tasks', 'events', 'catalog_items', 'rolls', 'vinyls', 'tapes') THEN
         RAISE EXCEPTION 'Tabela não permitida: %', p_table;
     END IF;
     EXECUTE format('DELETE FROM %I WHERE id = $1', p_table) USING p_id;
@@ -514,131 +646,304 @@ LANGUAGE sql SET search_path = public AS $$
     UPDATE tasks SET status = 'por fazer', completed_at = NULL WHERE id = p_id;
 $$;
 
-CREATE OR REPLACE FUNCTION wp_save_quote(p_data jsonb, p_lines jsonb, p_today date) RETURNS bigint
+DROP FUNCTION IF EXISTS wp_save_quote(jsonb, jsonb, date);
+DROP FUNCTION IF EXISTS wp_set_quote_status(bigint, text);
+DROP FUNCTION IF EXISTS wp_delete_quote(bigint);
+
+-- Calculadora: lista de rolos e definições de custo (guardadas em meta, valores iniciais = folha de cálculo).
+CREATE OR REPLACE FUNCTION wp_list_rolls() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.name), '[]'::jsonb) FROM rolls r;
+$$;
+
+CREATE OR REPLACE FUNCTION wp_get_calc() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce((SELECT value::jsonb FROM meta WHERE key = 'calc_settings'), '{}'::jsonb);
+$$;
+
+CREATE OR REPLACE FUNCTION wp_list_vinyls() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY v.name), '[]'::jsonb) FROM vinyls v;
+$$;
+
+CREATE OR REPLACE FUNCTION wp_list_tapes() RETURNS jsonb
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY t.name), '[]'::jsonb) FROM tapes t;
+$$;
+
+CREATE OR REPLACE FUNCTION wp_save_calc(p_data jsonb) RETURNS void
+LANGUAGE sql SET search_path = public AS $$
+    INSERT INTO meta (key, value) VALUES ('calc_settings', p_data::text)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
+$$;
+
+-- Apagar um trabalho. Os ficheiros ficam no cliente (só perdem a ligação ao trabalho); itens e tarefas do trabalho vão com ele.
+DROP FUNCTION IF EXISTS wp_delete_job(bigint, boolean);
+CREATE OR REPLACE FUNCTION wp_delete_job(p_id bigint) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_id bigint := nullif(p_data ->> 'id', '')::bigint; v_status text;
 BEGIN
-    IF v_id IS NULL THEN
-        INSERT INTO quotes (number, client_id, issued_on, valid_until, notes, created_by)
-        VALUES (wp_next_number('quotes', 'number', 'ORC', p_today), (p_data ->> 'client_id')::bigint, p_today,
-                (p_data ->> 'valid_until')::date, nullif(p_data ->> 'notes', ''), nullif(p_data ->> 'created_by', '')::bigint)
-        RETURNING id INTO v_id;
-    ELSE
-        SELECT status INTO v_status FROM quotes WHERE id = v_id FOR UPDATE;
-        IF NOT FOUND THEN RAISE EXCEPTION 'Orçamento % não existe', v_id; END IF;
-        IF v_status = 'aceite' THEN
-            RAISE EXCEPTION 'Um orçamento aceite já não pode ser alterado (criou um trabalho).';
-        END IF;
-        UPDATE quotes SET valid_until = (p_data ->> 'valid_until')::date, notes = nullif(p_data ->> 'notes', '') WHERE id = v_id;
-        DELETE FROM quote_lines WHERE quote_id = v_id;
-    END IF;
-    PERFORM wp_insert_lines('quote_lines', v_id, p_lines);
-    RETURN v_id;
+    UPDATE jobs SET repeat_of_job_id = NULL WHERE repeat_of_job_id = p_id;
+    DELETE FROM jobs WHERE id = p_id;
 END $$;
 
-CREATE OR REPLACE FUNCTION wp_set_quote_status(p_id bigint, p_status text) RETURNS void
+-- Apagar um cliente com tudo o que tem: trabalhos (contactos, tarefas, ficheiros e eventos seguem as regras das tabelas).
+CREATE OR REPLACE FUNCTION wp_delete_client(p_id bigint) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
-    IF p_status NOT IN ('rascunho', 'enviado', 'aceite', 'recusado') THEN
-        RAISE EXCEPTION 'Estado de orçamento inválido: %', p_status;
-    END IF;
-    UPDATE quotes SET status = p_status WHERE id = p_id;
+    UPDATE jobs SET repeat_of_job_id = NULL WHERE repeat_of_job_id IN (SELECT id FROM jobs WHERE client_id = p_id);
+    DELETE FROM jobs WHERE client_id = p_id;
+    DELETE FROM clients WHERE id = p_id;
 END $$;
 
-CREATE OR REPLACE FUNCTION wp_delete_quote(p_id bigint) RETURNS void
+DROP FUNCTION IF EXISTS wp_accept_quote(bigint, text, text, date, bigint, integer, date);
+
+-- Pagamento parcial + categoria «vinil de recorte» (repetível)
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS paid_amount_cents BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ready_on DATE;   -- dia em que o trabalho passou a «Completo» (para o alerta de cobrança)
+UPDATE jobs SET ready_on = coalesce(delivered_on, created_at::date) WHERE status IN ('Completo', 'Entregue') AND ready_on IS NULL;
+ALTER TABLE jobs DROP CONSTRAINT IF EXISTS jobs_category_check;
+ALTER TABLE jobs ADD CONSTRAINT jobs_category_check
+    CHECK (category IN ('impressao','vinil de recorte','textil dtf','redes sociais','foto e video','design','mao de obra','outro'));
+ALTER TABLE catalog_items DROP CONSTRAINT IF EXISTS catalog_items_category_check;
+ALTER TABLE catalog_items ADD CONSTRAINT catalog_items_category_check
+    CHECK (category IN ('impressao','vinil de recorte','textil dtf','redes sociais','foto e video','design','mao de obra','outro'));
+
+DROP FUNCTION IF EXISTS wp_job_phase(bigint);
+
+-- Total com IVA de uma linha (mesmo arredondamento da app)
+CREATE OR REPLACE FUNCTION wp_item_gross(p_qty numeric, p_price bigint, p_vat numeric) RETURNS bigint
+LANGUAGE sql IMMUTABLE SET search_path = public AS $$
+    SELECT (n.net + floor((n.net * round(p_vat * 100) + 5000) / 10000))::bigint
+    FROM (SELECT floor((round(p_qty * 100) * p_price + 50) / 100)::bigint AS net) n;
+$$;
+
+-- Faturado entre duas datas (trabalhos que passaram a Completo/Entregue nesse intervalo; fim exclusivo).
+CREATE OR REPLACE FUNCTION wp_billed(p_from date, p_to date) RETURNS bigint
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce(sum(wp_job_gross(j.id)), 0)::bigint FROM jobs j
+    WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= p_from AND j.ready_on < p_to;
+$$;
+
+-- Objetivo de um mês: o registo desse mês, ou o objetivo por defeito (2500 €).
+CREATE OR REPLACE FUNCTION wp_goal_for(p_month date) RETURNS bigint
+LANGUAGE sql STABLE SET search_path = public AS $$
+    SELECT coalesce((SELECT value::bigint FROM meta WHERE key = 'goal:' || to_char(p_month, 'YYYY-MM')),
+                    (SELECT value::bigint FROM meta WHERE key = 'monthly_goal_cents'), 250000);
+$$;
+
+-- Guarda o objetivo de um mês. Ao mudar o do mês corrente, os meses anteriores sem registo ficam fixados no valor antigo
+-- e os meses seguintes passam a herdar o novo. Meses passados ou futuros editam-se só a si próprios.
+DROP FUNCTION IF EXISTS wp_set_goal(bigint);
+CREATE OR REPLACE FUNCTION wp_set_goal(p_cents bigint, p_month date, p_today date) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_status text;
+DECLARE
+    v_m date := date_trunc('month', coalesce(p_month, p_today))::date;
+    v_cur date := date_trunc('month', p_today)::date;
+    v_old bigint := coalesce((SELECT value::bigint FROM meta WHERE key = 'monthly_goal_cents'), 250000);
+    v_from date;
+    v_k date;
 BEGIN
-    SELECT status INTO v_status FROM quotes WHERE id = p_id;
-    IF NOT FOUND THEN RETURN; END IF;
-    IF v_status = 'aceite' OR EXISTS (SELECT 1 FROM jobs WHERE quote_id = p_id) THEN
-        RAISE EXCEPTION 'Não se pode apagar um orçamento que já deu origem a um trabalho.';
+    IF v_m = v_cur THEN
+        v_from := least(coalesce((SELECT date_trunc('month', min(ready_on))::date FROM jobs WHERE ready_on IS NOT NULL), v_cur),
+                        (v_cur - interval '11 months')::date);
+        FOR v_k IN SELECT g::date FROM generate_series(v_from, (v_cur - interval '1 month')::date, interval '1 month') g LOOP
+            INSERT INTO meta (key, value) VALUES ('goal:' || to_char(v_k, 'YYYY-MM'), v_old::text) ON CONFLICT (key) DO NOTHING;
+        END LOOP;
+        INSERT INTO meta (key, value) VALUES ('monthly_goal_cents', greatest(p_cents, 0)::text)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
     END IF;
-    DELETE FROM quotes WHERE id = p_id;
+    INSERT INTO meta (key, value) VALUES ('goal:' || to_char(v_m, 'YYYY-MM'), greatest(p_cents, 0)::text)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
 END $$;
 
--- Aceitar: marca o orçamento como aceite e cria o trabalho «Adjudicado» com as mesmas linhas.
-CREATE OR REPLACE FUNCTION wp_accept_quote(p_id bigint, p_title text, p_category text, p_due date, p_owner bigint,
-                                           p_priority integer, p_today date) RETURNS bigint
-LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_q quotes; v_job bigint;
-BEGIN
-    SELECT * INTO v_q FROM quotes WHERE id = p_id FOR UPDATE;
-    IF NOT FOUND THEN RAISE EXCEPTION 'Orçamento % não existe', p_id; END IF;
-    IF EXISTS (SELECT 1 FROM jobs WHERE quote_id = p_id) THEN
-        RAISE EXCEPTION 'O orçamento % já tem um trabalho associado', v_q.number;
-    END IF;
-    IF v_q.status = 'recusado' THEN RAISE EXCEPTION 'O orçamento % foi recusado', v_q.number; END IF;
+DROP FUNCTION IF EXISTS wp_set_design_proof(bigint, text);
+DROP FUNCTION IF EXISTS wp_start_print(bigint, text, bigint);
+DROP FUNCTION IF EXISTS wp_set_print_proof(bigint, text);
 
-    INSERT INTO jobs (reference, client_id, title, category, status, priority, due_date, owner_id, quote_id)
-    VALUES (wp_next_number('jobs', 'reference', 'T', p_today), v_q.client_id, p_title, coalesce(p_category, 'outro'),
-            'Adjudicado', coalesce(p_priority, 2), p_due, p_owner, p_id)
-    RETURNING id INTO v_job;
-    INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, vat_rate)
-    SELECT v_job, l.position, l.description, l.specs, l.quantity, l.unit_price_cents, l.vat_rate
-    FROM quote_lines l WHERE l.quote_id = p_id ORDER BY l.position, l.id;
-    UPDATE quotes SET status = 'aceite' WHERE id = p_id;
-    UPDATE clients SET status = 'ativo' WHERE id = v_q.client_id AND status = 'lead';
-    RETURN v_job;
+-- Relatório mensal: resumo, comparação com o mês anterior, 12 meses, por categoria, maiores clientes e trabalhos faturados.
+CREATE OR REPLACE FUNCTION wp_month_report(p_month date, p_today date) RETURNS jsonb
+LANGUAGE plpgsql STABLE SET search_path = public AS $$
+DECLARE
+    v_m date := date_trunc('month', p_month)::date;
+    v_next date := (date_trunc('month', p_month) + interval '1 month')::date;
+    v_prev date := (date_trunc('month', p_month) - interval '1 month')::date;
+    v_cur boolean := date_trunc('month', p_today)::date = v_m;
+    v_billed bigint := wp_billed(v_m, v_next);
+    v_count integer;
+    v_pcount integer;
+BEGIN
+    SELECT count(*) INTO v_count FROM jobs j WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= v_m AND j.ready_on < v_next;
+    SELECT count(*) INTO v_pcount FROM jobs j WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= v_prev AND j.ready_on < v_m;
+    RETURN jsonb_build_object(
+        'month', v_m, 'is_current', v_cur,
+        'billed_cents', v_billed, 'goal_cents', wp_goal_for(v_m),
+        'jobs_count', v_count, 'avg_cents', CASE WHEN v_count > 0 THEN round(v_billed::numeric / v_count) ELSE 0 END,
+        'prev_month', v_prev, 'prev_billed_cents', wp_billed(v_prev, v_m), 'prev_goal_cents', wp_goal_for(v_prev),
+        'prev_jobs_count', v_pcount, 'prev_avg_cents', CASE WHEN v_pcount > 0 THEN round(wp_billed(v_prev, v_m)::numeric / v_pcount) ELSE 0 END,
+        'prev_same_day_cents', CASE WHEN v_cur THEN wp_billed(v_prev, least(v_prev + extract(day FROM p_today)::int, v_m)) ELSE NULL END,
+        'series', (SELECT jsonb_agg(jsonb_build_object('month', g::date, 'billed_cents', wp_billed(g::date, (g + interval '1 month')::date),
+                                                         'goal_cents', wp_goal_for(g::date)) ORDER BY g)
+                   FROM generate_series((v_m - interval '11 months')::date, v_m, interval '1 month') g),
+        'by_category', (SELECT coalesce(jsonb_agg(jsonb_build_object('category', x.category, 'gross_cents', x.gross) ORDER BY x.gross DESC), '[]'::jsonb)
+                        FROM (SELECT i.category, sum(wp_item_gross(i.quantity, i.unit_price_cents, i.vat_rate))::bigint AS gross
+                              FROM jobs j JOIN job_items i ON i.job_id = j.id
+                              WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= v_m AND j.ready_on < v_next
+                              GROUP BY i.category) x),
+        'top_clients', (SELECT coalesce(jsonb_agg(jsonb_build_object('client_id', x.client_id, 'name', x.name, 'gross_cents', x.gross, 'jobs', x.n) ORDER BY x.gross DESC), '[]'::jsonb)
+                        FROM (SELECT c.id AS client_id, c.name, sum(wp_job_gross(j.id))::bigint AS gross, count(*) AS n
+                              FROM jobs j JOIN clients c ON c.id = j.client_id
+                              WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= v_m AND j.ready_on < v_next
+                              GROUP BY c.id, c.name ORDER BY sum(wp_job_gross(j.id)) DESC LIMIT 8) x),
+        'jobs', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'reference', x.reference, 'client_name', x.name,
+                                                               'ready_on', x.ready_on, 'gross_cents', x.gross, 'status', x.status, 'paid', x.paid) ORDER BY x.ready_on, x.id), '[]'::jsonb)
+                 FROM (SELECT j.id, j.reference, c.name, j.ready_on, j.status, j.paid, wp_job_gross(j.id) AS gross
+                       FROM jobs j JOIN clients c ON c.id = j.client_id
+                       WHERE j.status IN ('Completo', 'Entregue') AND j.ready_on >= v_m AND j.ready_on < v_next) x));
 END $$;
 
+-- Telefones de clientes e contactos no formato «+351 912 345 678» (repetível: só mexe no que ainda não está assim).
+CREATE OR REPLACE FUNCTION wp_fmt_phone(p text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE SET search_path = public AS $$
+DECLARE d text; v_plus boolean;
+BEGIN
+    IF p IS NULL OR btrim(p) = '' THEN RETURN p; END IF;
+    v_plus := btrim(p) LIKE '+%';
+    d := regexp_replace(p, '\D', '', 'g');
+    IF NOT v_plus AND d LIKE '00%' THEN v_plus := true; d := substr(d, 3); END IF;
+    IF NOT v_plus THEN
+        IF length(d) = 9 THEN d := '351' || d;
+        ELSIF NOT (d LIKE '351%' AND length(d) = 12) THEN RETURN p; END IF;
+    END IF;
+    IF d LIKE '351%' AND length(d) = 12 THEN
+        RETURN '+351 ' || substr(d, 4, 3) || ' ' || substr(d, 7, 3) || ' ' || substr(d, 10, 3);
+    END IF;
+    RETURN p;   -- números estrangeiros ficam como estão
+END $$;
+UPDATE clients  SET phone = wp_fmt_phone(phone) WHERE phone IS NOT NULL AND phone IS DISTINCT FROM wp_fmt_phone(phone);
+UPDATE contacts SET phone = wp_fmt_phone(phone) WHERE phone IS NOT NULL AND phone IS DISTINCT FROM wp_fmt_phone(phone);
+
+-- Tabela de preços de Design Gráfico (preços sem IVA). Só acrescenta o que ainda não existe.
+INSERT INTO catalog_items (name, category, unit, unit_price_cents, vat_rate, description)
+SELECT v.name, 'design', 'un', v.cents, 0, 'Design Gráfico · preço sem IVA'
+FROM (VALUES
+    ('Design Gráfico - Cartão de Visita', 3000),
+    ('Design Gráfico - Preçário', 3500),
+    ('Design Gráfico - Folheto / Flyer', 4500),
+    ('Design Gráfico - Menu', 6500),
+    ('Design Gráfico - Logotipo', 9000),
+    ('Design Gráfico - Revisão', 1500),
+    ('Design Gráfico - Redesign', 4000)
+) AS v(name, cents)
+WHERE NOT EXISTS (SELECT 1 FROM catalog_items c WHERE lower(c.name) = lower(v.name));
+
+DROP FUNCTION IF EXISTS wp_save_job(jsonb, jsonb, date);
 CREATE OR REPLACE FUNCTION wp_save_job(p_data jsonb, p_items jsonb, p_today date) RETURNS bigint
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_id bigint := nullif(p_data ->> 'id', '')::bigint;
 BEGIN
     IF v_id IS NULL THEN
-        INSERT INTO jobs (reference, client_id, title, category, priority, due_date, owner_id, invoice_ref, paid, notes)
-        VALUES (wp_next_number('jobs', 'reference', 'T', p_today), (p_data ->> 'client_id')::bigint, p_data ->> 'title',
-                coalesce(p_data ->> 'category', 'outro'), coalesce((p_data ->> 'priority')::int, 2),
+        INSERT INTO jobs (reference, client_id, category, due_date, owner_id, invoice_ref, paid, paid_amount_cents, notes, quoted_on)
+        VALUES (wp_next_job_number(), (p_data ->> 'client_id')::bigint,
+                coalesce(p_data ->> 'category', 'outro'),
                 (p_data ->> 'due_date')::date, nullif(p_data ->> 'owner_id', '')::bigint,
                 nullif(p_data ->> 'invoice_ref', ''), coalesce((p_data ->> 'paid')::boolean, false),
-                nullif(p_data ->> 'notes', ''))
+                coalesce((p_data ->> 'paid_amount_cents')::bigint, 0), nullif(p_data ->> 'notes', ''), p_today)
         RETURNING id INTO v_id;
     ELSE
-        UPDATE jobs SET title = p_data ->> 'title', category = coalesce(p_data ->> 'category', 'outro'),
-               priority = coalesce((p_data ->> 'priority')::int, 2), due_date = (p_data ->> 'due_date')::date,
-               owner_id = nullif(p_data ->> 'owner_id', '')::bigint, invoice_ref = nullif(p_data ->> 'invoice_ref', ''),
-               paid = coalesce((p_data ->> 'paid')::boolean, false), notes = nullif(p_data ->> 'notes', '')
-        WHERE id = v_id;
+        PERFORM 1 FROM jobs WHERE id = v_id FOR UPDATE;
         IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', v_id; END IF;
+        UPDATE jobs SET category = coalesce(p_data ->> 'category', category), due_date = (p_data ->> 'due_date')::date,
+               owner_id = nullif(p_data ->> 'owner_id', '')::bigint,
+               invoice_ref = CASE WHEN p_data ? 'invoice_ref' THEN nullif(p_data ->> 'invoice_ref', '') ELSE invoice_ref END,
+               paid = coalesce((p_data ->> 'paid')::boolean, false),
+               paid_amount_cents = coalesce((p_data ->> 'paid_amount_cents')::bigint, 0), notes = nullif(p_data ->> 'notes', '')
+        WHERE id = v_id;
         DELETE FROM job_items WHERE job_id = v_id;
     END IF;
-    PERFORM wp_insert_lines('job_items', v_id, p_items);
+    PERFORM wp_insert_job_items(v_id, p_items);
     RETURN v_id;
 END $$;
 
--- Avança ou recua UM passo: Em orçamento → Adjudicado → Em produção → Completo → Entregue.
+-- Stand-by: p_hold = true põe o trabalho em pausa; false retoma-o no mesmo estado em que estava.
+CREATE OR REPLACE FUNCTION wp_set_hold(p_id bigint, p_hold boolean, p_today date) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_status text;
+BEGIN
+    SELECT status INTO v_status FROM jobs WHERE id = p_id FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
+    IF p_hold AND v_status IN ('Completo', 'Entregue', 'Cancelado') THEN
+        RAISE EXCEPTION 'Um trabalho completo, entregue ou cancelado não pode ficar em stand-by.'; END IF;
+    UPDATE jobs SET on_hold = p_hold, hold_since = CASE WHEN p_hold THEN p_today ELSE NULL END WHERE id = p_id;
+END $$;
+
+-- Estados: Pedido recebido → Em orçamento → Adjudicado → (Em criação) → (Em prova) → (Em produção) → Completo → Entregue.
+--  · «Em criação» só existe se o trabalho tem uma linha de Design; «Em produção» só se tem alguma linha que não seja Design;
+--  · «Em prova» pode saltar-se; anda-se sempre UM passo; «Cancelado» a partir de qualquer estado menos Entregue
+--    (e um cancelado só volta a «Em orçamento»).
 CREATE OR REPLACE FUNCTION wp_set_job_status(p_id bigint, p_status text, p_today date) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE
-    v_order text[] := ARRAY['Em orçamento', 'Adjudicado', 'Em produção', 'Completo', 'Entregue'];
-    v_cur text;
-    v_step integer;
+    v_cur text; v_hold boolean;
+    v_n integer; v_design boolean; v_other boolean;
+    v_full text[]; v_core text[]; v_a integer; v_b integer; v_ok boolean;
 BEGIN
-    IF array_position(v_order, p_status) IS NULL THEN RAISE EXCEPTION 'Estado inválido: %', p_status; END IF;
-    SELECT status INTO v_cur FROM jobs WHERE id = p_id FOR UPDATE;
+    SELECT status, on_hold INTO v_cur, v_hold FROM jobs WHERE id = p_id FOR UPDATE;
     IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
-    v_step := array_position(v_order, p_status) - array_position(v_order, v_cur);
-    IF v_step NOT IN (-1, 1) THEN
-        RAISE EXCEPTION 'Não é possível passar de «%» para «%»', v_cur, p_status;
+    IF v_hold THEN RAISE EXCEPTION 'O trabalho está em stand-by: retome-o primeiro.'; END IF;
+    IF p_status NOT IN ('Pedido recebido','Em orçamento','Adjudicado','Em criação','Em prova','Em produção','Completo','Entregue','Cancelado') THEN
+        RAISE EXCEPTION 'Estado inválido: %', p_status; END IF;
+    IF p_status = v_cur THEN RETURN; END IF;
+
+    IF p_status = 'Cancelado' THEN
+        IF v_cur = 'Entregue' THEN RAISE EXCEPTION 'Um trabalho entregue não pode ser cancelado.'; END IF;
+    ELSIF v_cur = 'Cancelado' THEN
+        IF p_status <> 'Em orçamento' THEN RAISE EXCEPTION 'Um trabalho cancelado só pode voltar a «Em orçamento».'; END IF;
+    ELSE
+        SELECT count(*), coalesce(bool_or(category = 'design'), false), coalesce(bool_or(category <> 'design'), false)
+          INTO v_n, v_design, v_other FROM job_items WHERE job_id = p_id;
+        IF v_n = 0 THEN v_other := true; END IF;
+        v_full := ARRAY['Pedido recebido', 'Em orçamento', 'Adjudicado']
+                  || CASE WHEN v_design OR v_cur = 'Em criação' THEN ARRAY['Em criação'] ELSE ARRAY[]::text[] END
+                  || ARRAY['Em prova']
+                  || CASE WHEN v_other OR v_cur = 'Em produção' THEN ARRAY['Em produção'] ELSE ARRAY[]::text[] END
+                  || ARRAY['Completo', 'Entregue'];
+        v_core := array_remove(v_full, 'Em prova');
+        v_a := array_position(v_full, v_cur); v_b := array_position(v_full, p_status);
+        IF v_b IS NULL THEN RAISE EXCEPTION 'Estado inválido para este trabalho: %', p_status; END IF;
+        v_ok := abs(v_b - v_a) = 1;
+        IF NOT v_ok AND v_cur <> 'Em prova' AND p_status <> 'Em prova' THEN
+            v_ok := abs(array_position(v_core, p_status) - array_position(v_core, v_cur)) = 1;
+        END IF;
+        IF NOT v_ok THEN RAISE EXCEPTION 'Não é possível passar de «%» para «%»', v_cur, p_status; END IF;
     END IF;
-    UPDATE jobs SET status = p_status, delivered_on = CASE WHEN p_status = 'Entregue' THEN p_today ELSE NULL END
+
+    UPDATE jobs SET status = p_status, delivered_on = CASE WHEN p_status = 'Entregue' THEN p_today ELSE NULL END,
+           ready_on = CASE WHEN p_status IN ('Completo', 'Entregue') THEN coalesce(ready_on, p_today) ELSE NULL END,
+           quoted_on = CASE WHEN p_status = 'Em orçamento' AND (v_cur = 'Cancelado' OR quoted_on IS NULL) THEN p_today ELSE quoted_on END
     WHERE id = p_id;
 END $$;
 
+-- Marcar como pago (botão rápido)
+CREATE OR REPLACE FUNCTION wp_mark_job_paid(p_id bigint) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    UPDATE jobs SET paid = TRUE, paid_amount_cents = 0 WHERE id = p_id;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
+END $$;
+
 -- Repetir: novo trabalho «Em orçamento» com os mesmos itens e a arte final aprovada.
-CREATE OR REPLACE FUNCTION wp_duplicate_job(p_id bigint, p_title text, p_due date, p_today date) RETURNS bigint
+DROP FUNCTION IF EXISTS wp_duplicate_job(bigint, text, date, date);
+CREATE OR REPLACE FUNCTION wp_duplicate_job(p_id bigint, p_due date, p_today date) RETURNS bigint
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_src jobs; v_new bigint;
 BEGIN
     SELECT * INTO v_src FROM jobs WHERE id = p_id;
     IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_id; END IF;
-    INSERT INTO jobs (reference, client_id, title, category, priority, owner_id, due_date, notes, repeat_of_job_id)
-    VALUES (wp_next_number('jobs', 'reference', 'T', p_today), v_src.client_id, coalesce(nullif(btrim(p_title), ''), v_src.title),
-            v_src.category, v_src.priority, v_src.owner_id, p_due, v_src.notes, p_id)
+    INSERT INTO jobs (reference, client_id, category, owner_id, due_date, notes, repeat_of_job_id, quoted_on)
+    VALUES (wp_next_job_number(), v_src.client_id, v_src.category, v_src.owner_id, p_due, v_src.notes, p_id, p_today)
     RETURNING id INTO v_new;
-    INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, unit_cost_cents, vat_rate, supplier_id)
-    SELECT v_new, i.position, i.description, i.specs, i.quantity, i.unit_price_cents, i.unit_cost_cents, i.vat_rate, i.supplier_id
+    INSERT INTO job_items (job_id, position, description, specs, quantity, unit_price_cents, vat_rate, category)
+    SELECT v_new, i.position, i.description, i.specs, i.quantity, i.unit_price_cents, i.vat_rate, i.category
     FROM job_items i WHERE i.job_id = p_id ORDER BY i.position, i.id;
     INSERT INTO files (client_id, job_id, name, kind, storage_path, version, approved, uploaded_by)
     SELECT f.client_id, v_new, f.name, f.kind, f.storage_path, f.version, true, f.uploaded_by
@@ -661,8 +966,8 @@ GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO authenticated;
 DO $$
 DECLARE t text;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['meta','team_members','users','clients','contacts','suppliers','catalog_items','quotes',
-                             'quote_lines','jobs','job_items','retainers','tasks','files'] LOOP
+    FOREACH t IN ARRAY ARRAY['meta','team_members','users','clients','contacts','suppliers','catalog_items',
+                             'jobs','job_items','tasks','files','events','rolls','vinyls','tapes'] LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS wp_team_only ON %I', t);
         IF t <> 'team_members' THEN   -- team_members fica sem política: ninguém a lê diretamente

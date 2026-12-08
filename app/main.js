@@ -4,7 +4,7 @@
    ============================================================================= */
 
 const app = document.getElementById("app");
-const NAV = [["hoje", "Hoje"], ["agenda", "Agenda"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["orcamentos", "Orçamentos"], ["tarefas", "Tarefas"], ["avencas", "Avenças"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
+const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
 const NAV_SEP_BEFORE = "relatorio";               // linha de separação: as estatísticas ficam por baixo de tudo o resto
 const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const storeSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
@@ -125,10 +125,7 @@ window.renderPage = async function renderPage() {
     if (page === "clientes" && id) await pageClient(fresh, id);
     else if (page === "clientes") await pageClients(fresh);
     else if (page === "trabalhos") await pageJobs(fresh);
-    else if (page === "agenda") await pageAgenda(fresh);
-    else if (page === "orcamentos") await pageQuotes(fresh);
-    else if (page === "tarefas") await pageTasks(fresh);
-    else if (page === "avencas") await pageRetainers(fresh);
+    else if (page === "agenda" || page === "tarefas") await pageAgenda(fresh);
     else if (page === "relatorio") await pageReport(fresh, arg);
     else if (page === "catalogo") await pageCatalog(fresh);
     else if (page === "calculadora") await pageCalc(fresh);

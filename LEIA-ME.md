@@ -1,4 +1,4 @@
-# Whiteprints — app no browser
+# whiteprints — app no browser
 
 A mesma app do Mac, mas a correr numa página web: abre em qualquer computador (Safari, Chrome…), os dados ficam no Supabase e os ficheiros dos clientes também. Não é preciso instalar nada nem usar o Terminal.
 
@@ -7,6 +7,20 @@ A mesma app do Mac, mas a correr numa página web: abre em qualquer computador (
 Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 
 ---
+
+
+## FASE 1 · simplificação (8 dez. 2026) — LER PRIMEIRO
+Esta secção **substitui** o que as secções mais antigas abaixo dizem sobre orçamentos, avenças, provas, fases, prioridade, custos/margens e fornecedores nas linhas.
+- **Estados** de um trabalho: Pedido recebido → Em orçamento → Adjudicado → Em criação → **Em prova** → Em produção → Completo → Entregue, e **Cancelado** (reabre só para «Em orçamento»). «Em criação» só existe se há uma linha de Design; «Em produção» só se há alguma linha que não seja Design; «Em prova» pode saltar-se («Saltar para…»). Anda-se um passo de cada vez. Stand-by continua a ser à parte.
+- **Orçamento = estado «Em orçamento».** No trabalho, botão **Imprimir orçamento** (PDF pelo browser) com a validade de **7 dias úteis** (sem fins de semana nem feriados nacionais), contada desde o dia em que o trabalho entrou em «Em orçamento». Deixou de haver página/numeração de orçamentos.
+- **Número de encomenda:** 4 algarismos, só números, mostrado como **#0012** (lista, janela do trabalho, Hoje, Agenda, Relatório, PDF). Substitui T-AAAA-NNN e ORC-… . Os trabalhos que já existiam foram numerados 0001… por ordem de criação; orçamentos por aceitar viraram trabalhos («Em orçamento»; os recusados, «Cancelado»).
+- **Sem nome do trabalho:** aparece só «#número · cliente». O nome antigo foi copiado para o início das **Notas** (exceto os automáticos «Cliente — ORC-…»).
+- **Removido:** prioridade do trabalho (as tarefas mantêm a sua), provas digital/física, fases Design/Impressão/Outros e «Passar à impressão», custos/margens/fornecedores nas linhas, Orçamentos, Avenças.
+- **Trabalhos:** uma lista só, ordenada pelo prazo de entrega, com etiquetas Design/Impressão/Mão de obra/Outro por linha e filtro por categoria. A categoria de cada linha mantém-se (alimenta o Relatório).
+- **Agenda e Tarefas:** uma só página; calendário à esquerda e painel de Tarefas à direita (por baixo no telemóvel). A página Tarefas foi retirada do menu.
+- **Hoje:** o bloco «Provas» passou a «Em prova» (trabalhos nesse estado); os cartões de contagem incluem «Pedido recebido» e «Em prova».
+- **Menu:** Hoje, Agenda e Tarefas, Clientes, Trabalhos, Catálogo, Calculadora | linha | Relatório.
+- **Para atualizar (por esta ordem):** 1) **Cópia de segurança** na app; 2) Supabase → SQL Editor → colar o novo `supabase_setup.sql` → Run (faz a migração; é repetível; apaga as tabelas de orçamentos e avenças e as colunas de custo/prova/prioridade); 3) substituir os ficheiros no GitHub (`app/`, `styles.css`, `supabase_setup.sql`, `LEIA-ME.md`) — **não** mexer em `config.js`, `index.html`, `manifest.webmanifest`, `assets/`, `icons/`, `vendor/` nem no ficheiro `CNAME`.
 
 ## Parte 1 — Supabase (a base de dados)
 
@@ -38,7 +52,16 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 
 1. Abra o endereço, entre com o email e palavra-passe criados na Parte 1 e escolha **André** ou **Marina** (serve para as tarefas e "quem faz o quê"; pode trocar em *Trocar de pessoa*).
 2. Guarde o endereço nos favoritos. No Safari mais recente pode também usar **Ficheiro → Adicionar ao Dock** para ter um ícone como uma app.
-3. Primeiros passos: **Catálogo** → defina os preços → **Clientes** → **+ Novo cliente** → **+ Orçamento** → **Aceitar e criar trabalho**.
+3. Primeiros passos: **Catálogo** → defina os preços → **Clientes** → **+ Novo cliente** → **+ Trabalho** (fica «Em orçamento») → **Imprimir orçamento**.
+
+### No iPhone (como uma app)
+
+1. No **Safari** do iPhone abra o endereço da app e entre com o email e a palavra-passe.
+2. Toque em **Partilhar** (quadrado com seta) → **Adicionar ao ecrã principal** → **Adicionar**.
+3. Fica um ícone da whiteprints no ecrã principal; abre em ecrã inteiro, sem barra do Safari, com os mesmos dados do Mac. Cada pessoa instala no seu telemóvel (tem de estar ligada à internet — não funciona offline).
+
+No telemóvel pode consultar clientes, ver "Hoje", marcar tarefas como feitas, e juntar fotos ou ficheiros a um trabalho (a app oferece a fototeca ou a câmara). Precisa de HTTPS, que o GitHub Pages já dá.
+Se depois de uma atualização continuar a ver a versão antiga, feche a app (deslize para cima) e abra outra vez.
 
 *Se preferir não editar o `config.js`:* deixe-o vazio; a app pede o URL e a chave num ecrã "Ligar à cloud" e guarda-os nesse browser (uma vez em cada computador).
 
@@ -46,8 +69,19 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 
 ## O que a app faz (igual à app do Mac)
 
-- **Hoje**: atrasos, próximos 7 dias, as minhas tarefas e contagem por estado.
-- **Clientes** + ficha (trabalhos, orçamentos, ficheiros, contactos, avenças) · **Trabalhos** (itens com custo e margem, estados Em orçamento → Adjudicado → Em produção → Completo → Entregue, repetir trabalho) · **Orçamentos** (numeração ORC-AAAA-NNN, aceitar → cria o trabalho, **Exportar PDF**) · **Tarefas** · **Avenças** · **Catálogo**.
+- **Hoje**: frase do dia com símbolo do momento do dia (madrugada 00–06h, amanhecer 06–09h, dia 09–17h, entardecer 17–20h, noite 20–00h; pela hora do computador) numa faixa escura; 366 frases em `app/frases.js`, uma por dia, sem repetir no mesmo ano, igual para os dois), atrasos, próximos 7 dias, as minhas tarefas e contagem por estado.
+- **Clientes** + ficha (trabalhos, agenda, ficheiros, contactos) · **Trabalhos** (uma só lista, número de encomenda #0001, etiquetas de categoria, filtro por categoria/estado/responsável, ordenada pelo prazo de entrega; repetir trabalho) · **Agenda e Tarefas** (calendário à esquerda, tarefas à direita) · **Catálogo** · **Calculadora** · **Relatório**.
+- **Apagar**: botão **Apagar** em clientes e trabalhos (dentro do trabalho). Pede sempre confirmação. Apagar um *trabalho* remove os itens e tarefas dele (os ficheiros ficam no cliente). Apagar um *cliente* apaga também todos os trabalhos, contactos, tarefas e ficheiros dele. Não há como desfazer: use a *Cópia de segurança* antes, se tiver dúvidas. Para um trabalho que já não vai avançar, prefira **Cancelar trabalho** (fica guardado).
+- **Pagamento dos trabalhos**: na janela do trabalho, **Por pagar / Parcialmente pago / Pago**. Em «Parcialmente pago» indica o valor já pago e a app mostra o que falta (sobre o total com IVA). Os trabalhos já marcados como pagos continuam pagos. A coluna *Pagamento* aparece nas listas de trabalhos.
+- **Alertas de cobrança**: um trabalho só entra em alerta quando está **Completo** ou **Entregue** e ainda não está pago (ou só parcialmente). Passa a **«Em atraso»** 1 dia depois de ficar Completo (antes disso aparece «Por cobrar»). Aparece em **Hoje → Por cobrar**, agrupado **por cliente** (nome, nº de trabalhos e total em falta); ao clicar no cliente abre um pop-up com os trabalhos, **Marcar como pago** por trabalho e **Marcar todos como pagos**, numa faixa no topo do trabalho (com o mesmo botão) e na coluna *Pagamento* das listas. Marcar como pago passa o trabalho a «Pago».
+- **Calculadora**, com quatro separadores (não está ligada aos orçamentos; preços sem IVA):
+  - **Impressão**: três tipos — *Fotográfica / cartaz* (custo + margem), *Plantas a cores* e *Plantas a preto*. Nas plantas escolhe entre **por tabela de formato** (escolhe só A0, A1, A2 ou A3 — não pede largura nem comprimento; o preço é o da tabela mais o ajuste pelo rolo) e **por custo + margem** (aí pede largura e comprimento), sem mão de obra nem custos fixos. O papel conta sempre pela largura total do rolo. Cada formato tem um **rolo de referência**: se escolher outro rolo, o preço sobe ou desce pela diferença do custo do papel. **Gerir rolos** cria, edita e apaga rolos.
+  - **Vinil de recorte**: várias linhas de vinil (largura e comprimento de cada uma), fita de transferência e acabamentos extra. Roda o trabalho para gastar menos vinil, soma 20 cm de sobra por linha e 5% de desperdício, e cobra a área do retângulo do trabalho. **Gerir vinis** (largura e custo por m²) e **Gerir fitas** (largura, comprimento e preço do rolo) criam, editam e apagam.
+  - **Cartões de visita**: escolhe só frente ou frente e verso, a quantidade e se tem cantos redondos. Usa a tabela de packs (100, 250, 500, 1000); quantidades fora da tabela usam o preço por unidade do escalão mais baixo, sem passar o preço do escalão seguinte (450 custam como 500; menos de 100 usam o preço do pack de 100; mais de 1000 o do pack de 1000). Cantos redondos: +20 € por 1000, proporcional abaixo. Mostra só o preço total e o preço por cartão. **Editar preços** altera a tabela.
+  - **Flyers**: formato A6 ou A5, só frente ou frente e verso e quantidade, com a mesma regra dos cartões (tabela de packs 100/250/500/1000; fora da tabela usa o preço por unidade do escalão mais baixo, sem passar o escalão seguinte). **Editar preços** altera a tabela do formato escolhido. Nome no catálogo: «Flyers A6 - Frente e Verso - Pack 250».
+  - **Guardar no catálogo** (em todos os separadores): cria um item com o preço de 1 cópia, IVA 0%, ou atualiza o preço se já existir um com o mesmo nome. Nomes: «Impressão de Grandes Formatos - Fotografia/Cartaz - 0,8 x 1 m» (nas plantas: «… - Plantas a Cores - A1» ou «… - Plantas a Preto - 0,8 x 1 m»; categoria Impressão), «Vinil de Recorte - 0,5 x 1 m» (categoria nova *Vinil de recorte*; com várias linhas, o nome lista-as e o preço é o total) e «Cartões de Visita - Frente e Verso - Pack 250 - Cantos redondos».
+  - **Editar custos e margem** (em cada separador): tinta, máquina, mão de obra, tempos, custos fixos, margem, desperdício, sobras, arredondamento, preços por formato e rolos de referência. Ficam guardados e partilhados entre os dois.
+- **Agenda**: calendário partilhado (vistas **Mês / Semana / Lista**) para reuniões, instalações, visitas a clientes e entregas. Cada evento tem data (um ou vários dias, ou dia inteiro), hora, local, quem vai (André, Marina ou toda a equipa), cliente e trabalho. Os **prazos dos trabalhos** e as **tarefas com data** aparecem sozinhos (a tracejado); pode escondê-los ou filtrar por pessoa. Em cada evento, **Adicionar ao calendário (.ics)** passa-o para o Calendário da Apple/Google (é uma cópia: alterações posteriores não se sincronizam). Os próximos 7 dias aparecem também em *Hoje*, e há um separador *Agenda* na ficha do cliente e do trabalho.
 - **Ficheiros** guardados na cloud, organizados por cliente e trabalho; só a arte final aprovada passa para o trabalho repetido.
 - **Cópia de segurança** (menu lateral): descarrega um ZIP com um CSV por tabela. Os ficheiros de clientes não vão no ZIP — ficam no Supabase.
 - **Exportar PDF**: abre a janela de impressão; escolha *Guardar como PDF*.
@@ -61,12 +95,63 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 | "Sem acesso" | A conta foi criada depois de correr o SQL: corra `supabase_setup.sql` outra vez. |
 | "Invalid API key" / erros de ligação | A chave foi copiada incompleta, ou é a errada (use a `anon`). |
 | Alterações não aparecem no GitHub Pages | Aguarde 1–2 minutos e recarregue com ⌘⇧R. |
+| No iPhone, "Exportar PDF" ou descarregar um ficheiro não faz nada | Abra a app no Safari normal (não no ícone do ecrã principal) e tente aí; se mesmo assim falhar, faça o PDF no Mac. |
 | Não consigo enviar um ficheiro grande (vídeo) | O Supabase limita o tamanho por ficheiro no plano gratuito; para vídeos grandes guarde-os noutro sítio e registe o nome no trabalho. |
 
 ## Atualizar a app
+
+### Versão com frase do dia, flyers, margens iguais nos ecrãs largos, alertas de cobrança, pagamento parcial, cartões de visita e «Guardar no catálogo» (atualização)
+
+1. No Supabase: **SQL Editor → New query**, cole o conteúdo do novo `supabase_setup.sql` e **Run**. É seguro repetir: não apaga dados, só acrescenta o alerta de cobrança, o pagamento parcial, a categoria «Vinil de recorte» e o que já faltava.
+2. No GitHub: **Add file → Upload files** e envie por cima: a pasta `app` (inclui `agenda.js`, `calc.js` e `frases.js`), `index.html`, `styles.css` e `manifest.webmanifest`. Não mexa no `config.js`. *Commit changes*.
+3. Aguarde 1–2 minutos e recarregue com ⌘⇧R. No iPhone, feche e abra a app.
+
+### Outras atualizações
 
 Se receberem uma versão nova, no GitHub abra o ficheiro, ✏️ editar, cole o novo conteúdo e *Commit*; ou **Add file → Upload files** por cima. O `config.js` mantém-se como está.
 
 ## Alojar noutro sítio (em vez do GitHub)
 
 É um site estático: serve qualquer alojamento de ficheiros. Cloudflare Pages e Netlify têm planos gratuitos com envio por arrastar a pasta — mas confirme as condições atuais no site deles. Qualquer um serve; o Supabase é que guarda os dados.
+
+## Telefones e preçário de design
+- **Telefones** (clientes e contactos): ao guardar, ficam no formato `+351 912 345 678` (fixos incluídos, ex. `+351 282 345 678`). Sem indicativo assume-se +351; `00351…` e `+351…` normalizam-se; números estrangeiros mantêm o indicativo. Número inválido mostra aviso e não grava. O `supabase_setup.sql` corrige de uma vez os números já existentes (repetível; estrangeiros ficam como estão). Fornecedores e o telefone da empresa nos orçamentos não foram alterados.
+- **Design Gráfico** (catálogo, categoria «design», sem IVA): Cartão de Visita 30 €, Preçário 35 €, Folheto/Flyer 45 €, Menu 65 €, Logotipo 90 €, Revisão 15 €, Redesign 40 €. «Outros serviços» é sob orçamento (sem item). Edite-se no separador Catálogo.
+
+## Mão de obra e ficheiros nos orçamentos
+- **Calculadora → separador «Mão de obra»:** horas × valor por hora × nº de trabalhadores, mais um extra único opcional (deslocação, material…). Valor por hora por defeito 25 € (botão «Editar valor por hora»; guarda-se nas definições). Sem IVA. «Guardar no catálogo» cria/atualiza o item «Mão de Obra - 3 h - 2 trabalhadores» (+ « + extra»), categoria nova **Mão de Obra**, IVA 0 %, para usar nos orçamentos.
+- **Ficheiros no orçamento:** na janela de cada orçamento (depois de guardado) há «Ficheiros do orçamento» para anexar, por exemplo, o orçamento gerado no Vendus (tipo novo «Orçamento»). Abrir, descarregar e remover como nos outros ficheiros; versões v1, v2… se repetir o nome. Aparecem também nos Ficheiros do cliente (coluna «Ligado a»). Se o orçamento for apagado, o ficheiro fica no cliente.
+- **Base de dados:** correr o novo `supabase_setup.sql` (categoria «mao de obra», `files.quote_id`, tipo «orçamento»; repetível).
+
+## Objetivo mensal no Hoje
+- Na página Hoje, por cima dos estados, quatro mosaicos: anel com a % do objetivo, **Faturado** (este mês), **Objetivo** (botão «Editar») e **Falta** (com os dias que restam no mês; quando o objetivo é atingido passa a «Excedido» a verde).
+- **Faturado no mês** = total (com IVA, como na app) dos trabalhos que passaram a **Completo/Entregue** durante o mês corrente (data em que ficaram Completo). Se um trabalho voltar atrás de Completo, deixa de contar.
+- **Objetivo:** um valor único e partilhado pelos dois, 2500 € por defeito, guardado na base de dados (`meta`, chave `monthly_goal_cents`). Requer o novo `supabase_setup.sql` (repetível).
+- Os números dos mosaicos do objetivo usam a letra normal da app (sem itálico), 21 px no Mac e 16 px no telemóvel.
+
+## Categoria por item, fases e provas
+- **Categoria por linha:** cada linha de um orçamento ou trabalho tem uma coluna «Categoria» (Design, Impressão, Mão de obra, Outro). Vem do catálogo (design → Design; cartões, flyers, vinil e têxtil DTF → Impressão; mão de obra → Mão de obra) e pode ser mudada. Nas **linhas livres** o seletor fica destacado a laranja e é preciso escolher antes de guardar. O campo «Categoria» saiu do cabeçalho do trabalho.
+- **Trabalhos por secções:** *Design* (tem pelo menos uma linha de design), *Impressão* (tem impressão, sem design) e *Outros* (fotografia, vídeo, redes sociais e trabalhos só de mão de obra; só aparece se tiver trabalhos e fica no fim). A mão de obra nunca decide a secção. Os trabalhos que já existiam ficam todos em Impressão.
+- **Design:** prova digital (ficheiro) com setas ← → e pontos de progresso: «Por começar → Em criação → Prova enviada → Prova aprovada» (a prova física da impressão funciona da mesma maneira). Ao chegar a «Prova aprovada» abre o pop-up **«Design concluído — este trabalho vai ser impresso?»**: *Não, concluir o trabalho* (fica Completo), *Sim, vai ser impresso* ou *Ainda não* (o botão «Decidir impressão…» volta a abri-lo). Em «Sim» abre a janela **«Passar à impressão»**: acrescentam-se linhas do catálogo ou livres (a categoria vem já em Impressão), escolhe-se o **responsável pela impressão** (Marina ou André) e se o trabalho **entra como «Em produção» ou «Adjudicado»** (para ainda mostrar a prova física). Depois passa à secção Impressão.
+- **Responsável:** continua guardado em cada trabalho e tarefa (e nos filtros e na janela de edição), mas já não aparece nas listas nem no Hoje. Em trabalhos novos (e orçamentos aceites) com linhas de design, o responsável vem por defeito a Marina (`DESIGN_OWNER_NAME` em `app/core.js`).
+- **Impressão:** prova física opcional (imprimir e mostrar ao cliente) enquanto o trabalho está «Adjudicado»: Não precisa → («Criar prova») Por iniciar → Em produção → Apresentada ao cliente → Aprovada. Em «Por iniciar» há um ✕ para voltar a «Não precisa» se o cliente dispensar a prova. Ao marcar «Aprovada» abre o pop-up «Avançar para a produção?» (pode responder «Ainda não» se o cliente quiser esperar). Passar a produção com a prova por aprovar só avisa, não bloqueia.
+- **Novo estado «Em criação»** (também no Hoje, na fila de estados). A secção **Provas** do Hoje lista as provas digitais enviadas/aprovadas e as físicas por tratar.
+
+## Objetivo por mês, comparação e relatório mensal
+- O objetivo passa a ser guardado **por mês** (`meta`, chaves `goal:AAAA-MM`). Ao mudar o do mês corrente, os meses anteriores sem registo ficam com o valor antigo (2500 €) e os seguintes herdam o novo.
+- No Hoje, por baixo do objetivo, uma faixa discreta com o mês anterior (faturado, comparação com o mesmo dia, objetivo, o que ficou a faltar) e o link «Ver relatório mensal →».
+- **Relatório** (barra lateral): setas de mês, faturado com comparação (no mês corrente, com o mesmo dia do mês anterior), objetivo editável, nº de trabalhos, valor médio, gráfico dos últimos 12 meses com a linha do objetivo, por categoria (das linhas dos trabalhos), maiores clientes e lista dos trabalhos faturados. «Guardar em PDF» abre a impressão do browser.
+- **Atualização:** voltar a correr o `supabase_setup.sql` (repetível; migra os dados existentes) e depois substituir os ficheiros no GitHub.
+
+## Calculadora: folhas A3–A6
+- Separador novo **«Folhas A3–A6»**: escolhe formato, gramagem, só frente ou frente e verso e a quantidade de folhas. Preço por folha (sem IVA) tirado do Vendus; o **frente e verso é sempre 2× a frente**.
+- Preços da frente (€): A3 120 g 0,30 · 170 g 1,10 · 250 g 1,68 · 300 g 1,90 · 350 g 2,00 | A4 90 g 0,14 · 100 g 0,15 · 170 g 0,40 · 250 g 0,80 · 300 g 0,90 | A5 170 g 0,38 · 250 g 0,42 | A6 300 g 0,30. Editáveis em «Editar preços» (ficam guardados e partilhados). Não precisa de alterar a base de dados.
+- «Guardar no catálogo» guarda o preço de **1 folha** com o nome «Impressão Cor - Frente e Verso - A4 - 250g» (IVA 0 %, categoria Impressão); a quantidade põe-se na linha do orçamento.
+
+- **IVA por defeito 0 %** (somos isentos): linhas livres, itens novos do catálogo e linhas sem IVA indicado ficam a 0 %. Os valores já gravados não mudam; continua a poder escrever-se outro IVA numa linha.
+
+- **Página Hoje (blocos):** seis blocos equilibrados em duas colunas — Atrasado | Agenda · 7 dias, Por cobrar | A vencer · 7 dias, Provas | As minhas tarefas. Cada bloco tem sempre 3 espaços (vazios dizem «Nada a apontar») e, se houver mais, «Ver todos (n)» expande no próprio bloco. Em ecrãs estreitos passam a uma coluna.
+- **Fatura (Vendus):** o campo «Fatura» saiu da janela do trabalho (a janela fica 3 + 3 campos). Os números já guardados mantêm-se na base de dados.
+
+- **Stand-by:** em cada trabalho (ainda não completo) há o botão «⏸ Stand-by». O trabalho fica guardado com o mesmo estado, mas sai da lista principal, do Hoje (atrasados, a vencer, provas, números por estado) e das contas; aparece na secção «Em stand-by» (fechada) no fim de Trabalhos. «▶ Retomar» devolve-o ao estado em que estava. Um trabalho em stand-by não muda de estado até ser retomado.
+- **Barra lateral:** o Relatório fica sozinho por baixo de uma linha de separação, depois de Calculadora. O cumprimento do Hoje ficou mais pequeno.
