@@ -14,6 +14,8 @@ h1{font:italic 400 34px/1.1 Georgia,serif;margin:10px 0 6px}.lead,.muted{color:v
 .f{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--mut)}
 .f input,.f select,.f textarea{background:#faf9f5;border:1px solid #d8d4c8;border-radius:9px;padding:11px 12px;color:var(--ink);font:inherit;font-size:16px;min-height:44px;width:100%}
 .f textarea{min-height:180px;resize:vertical;line-height:1.45}
+.sec>textarea{display:block;background:#faf9f5;border:1px solid #d8d4c8;border-radius:9px;padding:12px;color:var(--ink);font:inherit;font-size:16px;line-height:1.45;width:100%;min-height:220px;resize:vertical;box-sizing:border-box;margin-top:8px}
+.sec>textarea:focus{outline:2px solid var(--ink);outline-offset:1px}
 .sub{border-left:3px solid var(--ink);padding-left:14px;margin:14px 0 0}.sub h3{margin:0 0 8px;font-size:14px}.sub p{margin:0;font-size:13px;color:var(--mut)}
 .up{border:1.5px dashed #c9c5b9;border-radius:10px;padding:14px;text-align:center;color:var(--mut);font-size:14px;margin-top:10px;cursor:pointer;display:block}
 .files{margin-top:8px;font-size:14px}.files div{display:flex;gap:8px;align-items:center;padding:4px 0}.files button{border:0;background:none;color:#8f2d1f;cursor:pointer;font:inherit}

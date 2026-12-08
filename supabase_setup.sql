@@ -1179,7 +1179,7 @@ BEGIN
     SELECT coalesce(nullif(btrim(p_data ->> 'email'), ''), nullif(btrim(email), '')) INTO v_email FROM clients WHERE id = j.client_id;
     IF coalesce(v_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indique um email válido.'; END IF;
     IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indique um telemóvel válido.'; END IF;
-    IF jsonb_array_length(coalesce(p_data -> 'cats', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escolha pelo menos uma opção em «O que precisa?».'; END IF;
+    IF btrim(coalesce(p_data ->> 'details', '')) = '' AND jsonb_array_length(coalesce(p_data -> 'files', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escreva nos detalhes do pedido o que pretende.'; END IF;
     FOR f IN SELECT * FROM jsonb_array_elements(coalesce(p_data -> 'files', '[]'::jsonb)) LOOP
         n := n + 1;
         IF n > 8 THEN EXIT; END IF;
@@ -1189,7 +1189,7 @@ BEGIN
     END LOOP;
     UPDATE jobs SET request_at = now(),
         request = jsonb_build_object('name', left(p_data ->> 'name', 200), 'email', left(v_email, 200), 'phone', left(p_data ->> 'phone', 40),
-                                     'whatsapp', coalesce((p_data ->> 'whatsapp')::boolean, false), 'cats', p_data -> 'cats',
+                                     'whatsapp', coalesce((p_data ->> 'whatsapp')::boolean, false), 'cats', coalesce(p_data -> 'cats', '[]'::jsonb),
                                      'details', left(p_data ->> 'details', 4000), 'due_date', nullif(p_data ->> 'due_date', ''),
                                      'art', p_data ->> 'art', 'files', v_files)
     WHERE id = j.id;

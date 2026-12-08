@@ -9,6 +9,11 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 ---
 
 
+## Formulário do cliente simplificado (8 dez. 2026)
+O formulário (pedido.html) ficou só com: **Detalhes do pedido** (caixa grande, com o pedido para descrever o projeto e as quantidades), **Para quando precisa**, **Arte final** (já tenho / preciso de design, com ficheiros) e **Contactos** (telemóvel, WhatsApp; email só se ainda não o tivermos). Saíram o nome e a secção «O que precisa?». É preciso **correr o `supabase_setup.sql`** (a validação passou a exigir os detalhes em vez das categorias). Ao «Aplicar» um pedido, o trabalho passa a «Em orçamento» sem linhas: o texto do cliente fica nas Notas e as linhas preenchem-se à mão.
+
+---
+
 ## FASE 3 · avisos automáticos e agendamento de entregas (8 dez. 2026)
 **Para instalar (nesta ordem):**
 1. Cópia de segurança. Depois corra o `supabase_setup.sql` inteiro no SQL Editor.

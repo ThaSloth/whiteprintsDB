@@ -70,7 +70,7 @@ async function pedidoPage(t) {
       drawChips(); drawSubs();
     } }, c.label)));
   };
-  const details = h("textarea", { placeholder: "Texto, cores, onde vai ser usado…" });
+  const details = h("textarea", { rows: 9, placeholder: "Por exemplo: o que precisa, quantidades, medidas, texto, cores, onde vai ser usado, referências…" });
   const due = input("date");
   const artChips = h("div", { class: "chips" }), upBox = h("div");
   const picker = h("input", { type: "file", multiple: true, hidden: true });
@@ -89,13 +89,13 @@ async function pedidoPage(t) {
     if (art === "tenho") upBox.append(h("label", { class: "up" }, "📎 Juntar ficheiros (PDF, imagem…)", picker), fileList);
     else upBox.append(h("p", { class: "h", style: { margin: "10px 0 0" } }, "Perfeito: tratamos nós do design. Se tiver logótipo ou imagens, pode juntar aqui."), h("label", { class: "up" }, "📎 Juntar ficheiros (opcional)", picker), fileList);
   };
-  const name = input("text"), email = input("email", "", { inputMode: "email", autocomplete: "email" }), phone = input("tel", "", { autocomplete: "tel" });
+  const email = input("email", "", { inputMode: "email", autocomplete: "email" }), phone = input("tel", "", { autocomplete: "tel" });
   const wa = h("input", { type: "checkbox" });
   const err = h("div", { class: "err", hidden: true }), go = h("button", { type: "button", class: "go" }, "Enviar pedido");
   function showErr(m) { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: "nearest" }); }
   go.addEventListener("click", async () => {
     err.hidden = true;
-    if (!chosen.size) return showErr("Escolha pelo menos uma opção em «O que precisa?».");
+    if (!details.value.trim() && !files.length) return showErr("Escreva nos detalhes do pedido o que pretende.");
     if (!info.has_email && (!email.value.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim()))) return showErr("Indique um email válido.");
     const ph = fmtPhone(phone.value);
     if (!ph) return showErr("Indique um telemóvel válido (por exemplo 912 345 678).");
@@ -116,20 +116,19 @@ async function pedidoPage(t) {
         const s = chosen.get(c.key);
         return { key: c.key, label: c.label, qty: s.qty.value.trim().replace(",", "."), size: s.size.value.trim(), format: s.format.value };
       });
-      const res = await rpc("wp_public_submit", { p_token: t, p_data: { name: name.value.trim(), email: email.value.trim(), phone: ph, whatsapp: wa.checked, cats,
+      const res = await rpc("wp_public_submit", { p_token: t, p_data: { name: "", email: email.value.trim(), phone: ph, whatsapp: wa.checked, cats,
         details: details.value.trim(), due_date: due.value || null, art, files: up } });
       pubShell("Pedido enviado", "", h("div", { class: "done" }, h("h1", {}, "Pedido recebido!"), h("p", { class: "lead" }, `Obrigado! O seu pedido #${res.reference} está connosco. Respondemos em breve com um orçamento.`)));
     } catch (e) { showErr(friendly(e)); go.disabled = false; go.textContent = "Enviar pedido"; }
   });
-  drawChips(); drawArt();
+  drawArt();
   pubShell("Pedido #" + info.reference, `Pedido #${info.reference}`,
     h("h1", {}, "Diga-nos o que precisa"), h("p", { class: "lead" }, "Respondemos com um orçamento. Leva cerca de 2 minutos."),
-    h("div", { class: "sec" }, h("h2", {}, "O que precisa?"), h("p", { class: "h" }, "Pode escolher várias coisas."), chipsHost, subsHost),
-    h("div", { class: "sec" }, h("h2", {}, "Detalhes do pedido"), h("p", { class: "h" }, "Tudo o que nos ajude a perceber: texto, cores, onde vai ser usado…"), details,
+    h("div", { class: "sec" }, h("h2", {}, "Detalhes do pedido"), h("p", { class: "h" }, "Fale-nos o máximo que conseguir sobre o projeto. Se já tiver ideia das quantidades, diga-nos logo: assim conseguimos dar-lhe um orçamento o mais próximo possível, com toda a informação necessária."), details,
       h("div", { class: "g", style: { marginTop: "12px" } }, field("Para quando precisa?", due, "full"))),
     h("div", { class: "sec" }, h("h2", {}, "Arte final"), artChips, upBox),
     h("div", { class: "sec" }, h("h2", {}, "Os seus contactos"), h("div", { class: "g", style: { marginTop: "10px" } },
-      field("Nome", name, "full"), info.has_email ? null : field("Email *", email), field("Telemóvel *", phone)),
+      info.has_email ? null : field("Email *", email), field("Telemóvel *", phone)),
       h("label", { class: "chk" }, wa, "Tenho WhatsApp neste número")),
     err, go, h("p", { class: "note" }, "Este link só pode ser usado uma vez."));
 }
