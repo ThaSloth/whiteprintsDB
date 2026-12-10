@@ -28,34 +28,6 @@ async function pageToday(root) {
   const today = todayISO();
   const wd = (iso) => { const t = new Date(iso + "T12:00:00").toLocaleDateString("pt-PT", { weekday: "long" }).slice(0, 3); return `${t.charAt(0).toUpperCase()}${t.slice(1)} ${Number(iso.slice(8))}`; };
   const niceDay = (iso) => { const d = new Date(iso + "T12:00:00"), w = d.toLocaleDateString("pt-PT", { weekday: "long" }).replace("-feira", ""); return `${w.charAt(0).toUpperCase()}${w.slice(1)}, ${d.getDate()} de ${d.toLocaleDateString("pt-PT", { month: "long" })}`; };
-  /* Lista única «Hoje e a seguir»: o que já devia estar feito vem primeiro; depois o que está marcado, por dia e hora. */
-  const items = [];
-  const seen = new Set();
-  const add = (key, o) => { if (seen.has(key)) return; seen.add(key); items.push(o); };
-  const jobItem = (j, tag) => ({ date: j.due_date || today, time: "", title: `${orderNo(j.reference)} · ${j.client_name}`, sub: j.notes ? String(j.notes).split("\n")[0].slice(0, 70) : "", tag, onClick: () => openJob({ jobId: j.id }) });
-  (a.overdue_jobs || []).forEach((j) => add("j" + j.id, { ...jobItem(j, "Atrasado"), late: true }));
-  (a.events || []).forEach((ev) => add("e" + ev.id, { date: ev.start_on < today ? today : ev.start_on, time: ev.start_time ? fmtTime(ev.start_time) : "", title: ev.title, pre: ev.start_time ? fmtTime(ev.start_time) : "", sub: eventSubtitle(ev), tag: label(ev.kind),
-    onClick: async () => { if (await editEvent(ev)) refresh(); } }));
-  (a.due_jobs || []).forEach((j) => add("j" + j.id, jobItem(j, "Prazo")));
-  (a.in_proof || []).forEach((j) => add("j" + j.id, jobItem(j, "Prova")));
-  items.sort((x, y) => (y.late === true) - (x.late === true) || x.date.localeCompare(y.date) || (x.time || "99").localeCompare(y.time || "99"));
-  const when = (it) => it.late ? `há ${Math.max(1, daysBetween(it.date, today))} d` : it.date === today ? (it.time || "hoje") : wd(it.date);
-  const itemRow = (it) => h("div", { class: "row-card", tabindex: 0, onclick: it.onClick, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) it.onClick(); } },
-    h("span", { class: "when" + (it.late ? " late" : "") }, when(it)),
-    h("div", { class: "grow" }, h("b", {}, it.date !== today && it.pre ? `${it.pre} · ${it.title}` : it.title), it.sub ? h("div", { class: "muted" }, it.sub) : null),
-    h("span", { class: "tag" + (it.late ? " danger" : "") }, it.tag));
-  let all = false;
-  const listBox = h("section", { class: "box" }), listHost = h("div"), more = h("button", { type: "button", class: "linklike", style: { marginTop: "10px" }, onclick: () => { all = !all; draw(); } });
-  const draw = () => {
-    clear(listHost);
-    const shown = all ? items : items.slice(0, 10);
-    shown.forEach((it) => listHost.append(itemRow(it)));
-    if (!items.length) listHost.append(h("p", { class: "empty-note" }, "Nada marcado para hoje nem para os próximos dias."));
-    more.hidden = items.length <= 10; more.textContent = all ? "Ver menos" : `Ver todos (${items.length})`;
-  };
-  listBox.append(h("h3", {}, h("span", {}, "Hoje e a seguir"), h("span", {}, items.length ? String(items.length) : "")), listHost, more);
-  draw();
-
   /* Por fazer: tarefas atrasadas, com prazo próximo e as minhas. */
   const tasks = [], tseen = new Set();
   [...(a.overdue_tasks || []), ...(a.due_tasks || []), ...(a.mine || [])].forEach((t) => { if (!tseen.has(t.id)) { tseen.add(t.id); tasks.push(t); } });
@@ -63,12 +35,12 @@ async function pageToday(root) {
     async () => { if (await editTask(t)) refresh(); }, { taskId: t.id });
   /* Pedidos recebidos que ainda não têm preços: é aqui que se vai criar e enviar o orçamento. */
   const toQuote = a.to_quote || [];
-  const quoteBox = toQuote.length ? h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por orçamentar"), h("span", {}, String(toQuote.length))),
-    toQuote.slice(0, 6).map((j) => h("div", { class: "row-card", tabindex: 0, onclick: () => openJob({ jobId: j.id }), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) openJob({ jobId: j.id }); } },
+  const quoteBox = h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por orçamentar"), h("span", {}, toQuote.length ? String(toQuote.length) : "")),
+    h("div", { class: "fit" }, !toQuote.length ? h("p", { class: "empty-note" }, "Nenhum pedido à espera de orçamento.") : toQuote.map((j) => h("div", { class: "row-card", tabindex: 0, onclick: () => openJob({ jobId: j.id }), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) openJob({ jobId: j.id }); } },
       h("div", { class: "grow" }, h("b", {}, `${orderNo(j.reference)} · ${j.client_name}`), j.notes ? h("div", { class: "muted" }, String(j.notes).replace(/^Pedido do cliente:\s*/, "").split("\n")[0].slice(0, 70)) : null),
-      h("span", { class: "tag" }, "Pedido")))) : null;
+      h("span", { class: "tag" }, "Pedido")))), fitMore("#/trabalhos"));
   const todoBox = h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por fazer"), h("span", {}, tasks.length ? String(tasks.length) : "")),
-    tasks.length ? tasks.slice(0, 6).map(taskRow) : h("p", { class: "empty-note" }, "Nada por fazer."));
+    h("div", { class: "fit" }, tasks.length ? tasks.map(taskRow) : h("p", { class: "empty-note" }, "Nada por fazer.")), fitMore("#/tarefas"));
 
   /* Por cobrar agrupado por cliente; ao clicar abre um pop-up com os trabalhos desse cliente. */
   const unpaid = a.unpaid_jobs || [];
@@ -98,13 +70,36 @@ async function pageToday(root) {
   const unpaidRows = groups.map((g) => h("div", { class: "row-card", tabindex: 0, "data-client": g.name, onclick: () => openUnpaid(g) },
     h("div", { class: "grow" }, h("b", {}, g.name), h("div", { class: "muted" }, `${g.jobs.length} trabalho${g.jobs.length === 1 ? "" : "s"}`)),
     h("span", { class: "tag" + (g.late ? " danger" : "") }, g.late ? "Em atraso" : "Por cobrar"), h("span", { class: "when" }, eur(g.total))));
-  const unpaidBox = unpaid.length ? h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por cobrar"), h("span", {}, unpaidTotal ? eur(unpaidTotal) : "")), unpaidRows) : null;
+  const unpaidBox = h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por cobrar"), h("span", {}, unpaidTotal ? eur(unpaidTotal) : "")), h("div", { class: "fit" }, unpaid.length ? unpaidRows : h("p", { class: "empty-note" }, "Nada por cobrar.")), fitMore("#/trabalhos"));
 
   const billed = Number(a.month_billed_cents || 0);
+  root.classList.add("hoje-fit");
   root.append(h("div", { class: "page-head" },
     h("div", {}, h("div", { class: "sec-label" }, h("b", {}, "01"), "Hoje"), h("h1", {}, niceDay(today))),
     h("div", { class: "spacer" }), h("div", { class: "fat" }, h("span", { class: "lab" }, "Faturado no mês"), h("b", {}, eur(billed)))),
-    h("div", { class: "hoje-grid" }, listBox, h("div", { class: "hoje-col" }, quoteBox, todoBox, unpaidBox)));
+    h("div", { class: "hoje-grid" }, quoteBox, todoBox, unpaidBox));
+  fitBoxes(root);
+}
+/* «+N mais»: rodapé de cada caixa da página Hoje (só aparece se algo não couber no ecrã). */
+function fitMore(href) { return h("a", { class: "fit-more", href, hidden: true }); }
+/* A página Hoje não tem scroll: cada caixa mostra as linhas que cabem no ecrã e resume o resto em «+N mais». */
+function fitBoxes(root) {
+  const boxes = [...root.querySelectorAll(".box")];
+  const run = () => boxes.forEach((box) => {
+    const host = box.querySelector(".fit"), more = box.querySelector(".fit-more");
+    if (!host) return;
+    const kids = [...host.children]; kids.forEach((k) => { k.hidden = false; });
+    const mobile = window.matchMedia("(max-width: 860px)").matches;
+    let hidden = 0;
+    if (!mobile) {
+      for (let i = kids.length - 1; i >= 0 && host.scrollHeight > host.clientHeight + 1; i--) { kids[i].hidden = true; if (kids[i].classList.contains("row-card")) hidden++; }
+      for (let i = kids.length - 1; i >= 0 && !kids[i].hidden; i--) { if (kids[i].classList.contains("grp")) kids[i].hidden = true; else break; }
+    }
+    if (more) { more.hidden = !hidden; more.textContent = hidden ? `+${hidden} mais` : ""; }
+  });
+  const ro = new ResizeObserver(() => requestAnimationFrame(run));
+  boxes.forEach((b) => ro.observe(b));
+  requestAnimationFrame(run); setTimeout(run, 300);
 }
 function rowCard(title, subtitle, due, onClick, { status, taskId } = {}) {
   const late = due && daysBetween(todayISO(), due) < 0;

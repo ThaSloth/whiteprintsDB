@@ -140,7 +140,7 @@ async function pedidoPage(t) {
   });
   drawArt();
   pubShell("Pedido #" + info.reference, `Pedido #${info.reference}`,
-    h("h1", {}, "Diz-nos o que precisas"), h("p", { class: "lead" }, "Respondemos com um orçamento. Leva cerca de 2 minutos."),
+    h("h1", {}, "Diz-nos o que precisas"), h("p", { class: "lead" }, "Respondemos com um orçamento."),
     h("div", { class: "sec" }, h("h2", {}, "Detalhes do pedido"), h("p", { class: "h" }, "Fala-nos o máximo que conseguires sobre o projeto. Se já tiveres ideia das quantidades, diz-nos logo: assim conseguimos dar-te um orçamento o mais próximo possível, com toda a informação necessária."), details,
       h("div", { class: "g", style: { marginTop: "12px" } }, field("Para quando precisas?", due, "full"))),
     h("div", { class: "sec" }, h("h2", {}, "Arte final"), artChips, upBox),

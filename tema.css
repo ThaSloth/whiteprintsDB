@@ -311,3 +311,21 @@ table.data td.r,table.data td.b.r{font:400 14px var(--sans);font-variant-numeric
 a.btn{text-decoration:none;display:inline-block}
 .req-line{display:flex;gap:10px;align-items:center;flex-wrap:wrap;width:100%}
 .req-line .grow{flex:1 1 220px}
+.auto-note{margin-left:auto;font-size:12px}
+
+/* Hoje: sem scroll — três caixas que ocupam o ecrã; o que não couber resume-se em «+N mais». */
+@media (min-width:861px){
+  #view>.page.hoje-fit{height:100%;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding-bottom:28px}
+  .hoje-fit .page-head{flex:none;margin-bottom:18px}
+  .hoje-fit .hoje-grid{flex:1;min-height:0;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:16px}
+  .hoje-fit .box{display:flex;flex-direction:column;min-height:0;padding:20px 22px 14px;background:linear-gradient(180deg,#ffffff06,#ffffff02)}
+  .hoje-fit .box>h3{flex:none;padding-bottom:12px;margin:0;border-bottom:1px solid var(--line)}
+  .hoje-fit .box>h3 span:last-child{color:var(--accent)}
+  .hoje-fit .fit{flex:1;min-height:0;overflow:hidden}
+  .hoje-fit .row-card{padding:11px 0}
+}
+.fit>[hidden]{display:none!important}
+.fit-more{flex:none;display:block;margin-top:6px;padding-top:8px;font:400 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent);text-align:center;text-decoration:none;border-top:1px dashed var(--line)}
+.fit-more[hidden]{display:none}
+.fit-more:hover{color:var(--ink)}
+@media (min-width:861px){.hoje-fit .tag:not(.danger){display:none}}

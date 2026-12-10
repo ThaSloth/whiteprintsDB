@@ -472,9 +472,9 @@ async function rpc(fn, args) {
   return data;
 }
 /* Corre uma ação que fala com a base de dados; em caso de erro mostra-o e devolve {ok:false}. */
-async function run(action) {
+async function run(action, { quiet = false } = {}) {
   try { return { ok: true, value: await action() }; }
-  catch (e) { await inform("Não foi possível concluir", friendly(e), { error: true }); return { ok: false }; }
+  catch (e) { if (quiet) return { ok: false }; await inform("Não foi possível concluir", friendly(e), { error: true }); return { ok: false }; }
 }
 
 const API = {
@@ -505,6 +505,7 @@ const API = {
   setGoal: (cents, month) => rpc("wp_set_goal", { p_cents: cents, p_month: month || null, p_today: todayISO() }),
   setHold: (id, hold) => rpc("wp_set_hold", { p_id: id, p_hold: hold, p_today: todayISO() }),
   monthReport: (month) => rpc("wp_month_report", { p_month: month, p_today: todayISO() }),
+  saveJobItems: (id, items) => rpc("wp_save_job_items", { p_job: id, p_items: items }),
   saveJob: (data, items) => rpc("wp_save_job", { p_data: data, p_items: items, p_today: todayISO() }),
   setJobStatus: (id, st) => rpc("wp_set_job_status", { p_id: id, p_status: st, p_today: todayISO(), p_sender: senderName() }),
   jobDeliveries: (id) => rpc("wp_job_deliveries", { p_job: id }),

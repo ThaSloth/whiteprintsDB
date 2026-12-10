@@ -10,6 +10,13 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 
 
 ## NOVO ASPETO E MENU SIMPLIFICADO (10 dez. 2026) — LER PRIMEIRO
+
+- **Hoje sem scroll:** só três caixas (Por orçamentar, Por fazer, Por cobrar) que ocupam o ecrã; o que não couber fica em «+N mais».
+- **Orçamento a 0 €:** «Enviar orçamento…» avisa e não deixa enviar se o total for 0 €.
+- **Linhas guardadas sozinhas:** num trabalho existente, acrescentar/remover/editar uma linha guarda logo.
+- **Entrega:** se propões outra data a um pedido do cliente, ele recebe um email «não conseguimos essa data» com a nova proposta; «Recusar» também indica a data pedida.
+- **Números de trabalho:** nunca se reutilizam (contador permanente).
+- **Segurança:** uploads de clientes só aceites para pedidos por enviar (máx. 8 ficheiros, 25 MB); pedido com limites de tamanho; o pedido de atualização do orçamento só avisa uma vez.
 - Tema escuro «Noite», igual ao site (também nas páginas de pedido, orçamento e entrega).
 - Menu numerado: Hoje, Agenda e Tarefas, Clientes, Trabalhos, Ficheiros, Catálogo (com a Calculadora lá dentro) | Relatório. Pesquisa em tudo com ⌘K (ou Ctrl+K). No telemóvel, barra em baixo com «Mais».
 - **Hoje** simplificado: lista «Hoje e a seguir», «Por fazer», «Por cobrar» e o faturado do mês no canto. Sem frase do dia.

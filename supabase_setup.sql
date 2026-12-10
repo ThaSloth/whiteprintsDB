@@ -392,12 +392,22 @@ $$;
 
 -- Número de encomenda: 4 algarismos, só números (0001, 0002…). Mostra-se «#0001».
 DROP FUNCTION IF EXISTS wp_next_number(text, text, text, date);
+-- Contador permanente: um número nunca volta a ser usado, mesmo que o trabalho seja apagado.
+CREATE TABLE IF NOT EXISTS job_counter (id int PRIMARY KEY DEFAULT 1 CHECK (id = 1), last_number integer NOT NULL DEFAULT 0);
+ALTER TABLE job_counter ENABLE ROW LEVEL SECURITY;
+INSERT INTO job_counter (id, last_number)
+    SELECT 1, coalesce(max(reference::integer), 0) FROM jobs WHERE reference ~ '^[0-9]{1,9}$'
+ON CONFLICT (id) DO NOTHING;
+
 CREATE OR REPLACE FUNCTION wp_next_job_number() RETURNS text
-LANGUAGE plpgsql SET search_path = public AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE v_n integer;
 BEGIN
-    PERFORM pg_advisory_xact_lock(hashtext('jobs_reference'));
-    SELECT coalesce(max(reference::integer), 0) + 1 INTO v_n FROM jobs WHERE reference ~ '^[0-9]{1,9}$';
+    -- nunca abaixo do maior número existente (segurança); o contador só sobe
+    UPDATE job_counter
+       SET last_number = greatest(last_number, (SELECT coalesce(max(reference::integer), 0) FROM jobs WHERE reference ~ '^[0-9]{1,9}$')) + 1
+     WHERE id = 1
+    RETURNING last_number INTO v_n;
     RETURN CASE WHEN v_n < 10000 THEN lpad(v_n::text, 4, '0') ELSE v_n::text END;
 END $$;
 
@@ -895,6 +905,16 @@ BEGIN
     RETURN v_id;
 END $$;
 
+-- Guarda só as linhas do trabalho (gravação automática ao acrescentar/remover/editar linhas).
+CREATE OR REPLACE FUNCTION wp_save_job_items(p_job bigint, p_items jsonb) RETURNS void
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+    PERFORM 1 FROM jobs WHERE id = p_job FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'Trabalho % não existe', p_job; END IF;
+    DELETE FROM job_items WHERE job_id = p_job;
+    PERFORM wp_insert_job_items(p_job, p_items);
+END $$;
+
 -- Stand-by: p_hold = true põe o trabalho em pausa; false retoma-o no mesmo estado em que estava.
 CREATE OR REPLACE FUNCTION wp_set_hold(p_id bigint, p_hold boolean, p_today date) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
@@ -1191,6 +1211,8 @@ BEGIN
     SELECT coalesce(nullif(btrim(p_data ->> 'email'), ''), nullif(btrim(email), '')) INTO v_email FROM clients WHERE id = j.client_id;
     IF coalesce(v_email, '') !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' THEN RAISE EXCEPTION 'Indica um email válido.'; END IF;
     IF length(regexp_replace(coalesce(p_data ->> 'phone', ''), '\D', '', 'g')) < 9 THEN RAISE EXCEPTION 'Indica um telemóvel válido.'; END IF;
+    IF pg_column_size(p_data) > 30000 OR jsonb_typeof(coalesce(p_data -> 'cats', '[]'::jsonb)) <> 'array' OR jsonb_array_length(coalesce(p_data -> 'cats', '[]'::jsonb)) > 20
+       OR jsonb_typeof(coalesce(p_data -> 'files', '[]'::jsonb)) <> 'array' THEN RAISE EXCEPTION 'Pedido demasiado grande.'; END IF;
     IF btrim(coalesce(p_data ->> 'details', '')) = '' AND jsonb_array_length(coalesce(p_data -> 'files', '[]'::jsonb)) = 0 THEN RAISE EXCEPTION 'Escreve nos detalhes do pedido o que pretendes.'; END IF;
     FOR f IN SELECT * FROM jsonb_array_elements(coalesce(p_data -> 'files', '[]'::jsonb)) LOOP
         n := n + 1;
@@ -1258,6 +1280,7 @@ BEGIN
     SELECT name INTO c FROM clients WHERE id = j.client_id;
     v_valid := wp_add_business_days(coalesce(j.quoted_on, v_today), 7);
     IF p_action = 'atualizar' THEN
+        IF j.quote_update_requested THEN RETURN jsonb_build_object('state', 'open', 'update_requested', true); END IF;   -- já pedido: não repete o aviso
         UPDATE jobs SET quote_update_requested = true WHERE id = j.id;
         PERFORM wp_notify('orcamento_atualizar', j.id, 'Pedido de atualização do orçamento · #' || j.reference || ' ' || c);
         RETURN jsonb_build_object('state', 'open', 'update_requested', true);
@@ -1384,7 +1407,8 @@ END $$;
 -- Mensagens ao cliente (todas as automáticas saem daqui). p_kind: producao | pronto | proposta | confirmada | recusada | cancelada_nos
 -- p_force = true: envio MANUAL (botões da equipa) — sai mesmo que o cliente tenha os emails automáticos desligados.
 DROP FUNCTION IF EXISTS wp_job_email(bigint, text, text, date, text);
-CREATE OR REPLACE FUNCTION wp_job_email(p_job bigint, p_kind text, p_sender text DEFAULT NULL, p_day date DEFAULT NULL, p_period text DEFAULT NULL, p_force boolean DEFAULT false) RETURNS void
+DROP FUNCTION IF EXISTS wp_job_email(bigint, text, text, date, text, boolean);
+CREATE OR REPLACE FUNCTION wp_job_email(p_job bigint, p_kind text, p_sender text DEFAULT NULL, p_day date DEFAULT NULL, p_period text DEFAULT NULL, p_force boolean DEFAULT false, p_asked text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE j jobs; c clients; v_app text; v_link text; v_sub text; v_txt text; v_sign text; v_ref text;
 BEGIN
@@ -1406,13 +1430,18 @@ BEGIN
         v_sub := 'O teu pedido ' || v_ref || ' está pronto — proposta de entrega';
         v_txt := 'Olá ' || c.name || E',\n\nO teu pedido ' || v_ref || ' está pronto. Propomos entregá-lo em ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
                  || E'. Podes confirmar, propor outra data ou pedir que te contactemos aqui:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+    ELSIF p_kind = 'proposta_alt' THEN
+        v_sub := 'Pedido de entrega ' || v_ref || ' — não conseguimos essa data, propomos outra';
+        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos entregar o pedido ' || v_ref || ' em ' || coalesce(p_asked, 'a data que pediste')
+                 || '. Propomos em alternativa ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
+                 || E'. Podes confirmar, escolher outra data ou pedir que te contactemos aqui:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'confirmada' THEN
         v_sub := 'Entrega confirmada — pedido ' || v_ref;
         v_txt := 'Olá ' || c.name || E',\n\nA entrega do pedido ' || v_ref || ' está confirmada para ' || wp_fmt_day(p_day) || ' ' || wp_period_label(p_period)
                  || E'. Se precisares de alterar ou cancelar (até 24 h antes), usa este link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'recusada' THEN
         v_sub := 'Pedido de entrega ' || v_ref || ' — escolhe outra data';
-        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos a data que pediste para o pedido ' || v_ref || E'. Podes escolher outra neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
+        v_txt := 'Olá ' || c.name || E',\n\nInfelizmente não conseguimos entregar o pedido ' || v_ref || ' em ' || coalesce(p_asked, 'a data que pediste') || E'. Podes escolher outra data neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
     ELSIF p_kind = 'cancelada_nos' THEN
         v_sub := 'Entrega do pedido ' || v_ref || ' cancelada — escolhe nova data';
         v_txt := 'Olá ' || c.name || E',\n\nTivemos de cancelar a entrega que estava marcada para o pedido ' || v_ref || E'. Pedimos desculpa. Podes escolher uma nova data neste link:\n' || v_link || E'\n\nCom os melhores cumprimentos,\n' || v_sign;
@@ -1491,22 +1520,27 @@ BEGIN
         PERFORM wp_job_email(d.job_id, 'confirmada', p_sender, d.day, d.period);
     ELSIF p_action = 'recusar' THEN
         UPDATE deliveries SET status = 'declined', updated_at = now() WHERE id = d.id;
-        PERFORM wp_job_email(d.job_id, 'recusada', p_sender);
+        PERFORM wp_job_email(d.job_id, 'recusada', p_sender, NULL, NULL, true, wp_fmt_day(d.day) || ' ' || wp_period_label(d.period));
     ELSE RAISE EXCEPTION 'Ação inválida.'; END IF;
 END $$;
 
 -- Equipa propõe uma data (ex.: prazo muito próximo, ou propor outra data ao pedido do cliente)
 CREATE OR REPLACE FUNCTION wp_delivery_propose(p_job bigint, p_day date, p_period text, p_sender text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_conf deliveries;
+DECLARE v_conf deliveries; v_pend deliveries;
 BEGIN
     IF p_period NOT IN ('manha','tarde') THEN RAISE EXCEPTION 'Período inválido.'; END IF;
     IF NOT EXISTS (SELECT 1 FROM jobs WHERE id = p_job AND status = 'Completo') THEN RAISE EXCEPTION 'A entrega só se propõe a trabalhos «Completo».'; END IF;
+    SELECT * INTO v_pend FROM deliveries WHERE job_id = p_job AND status = 'pending' AND by_who = 'client' ORDER BY id DESC LIMIT 1;
     UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE job_id = p_job AND status IN ('pending','proposed');
     SELECT * INTO v_conf FROM deliveries WHERE job_id = p_job AND status = 'confirmed' LIMIT 1;
     INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (p_job, p_day, p_period, 'proposed', 'us', v_conf.id);
     UPDATE jobs SET ready_notified_at = coalesce(ready_notified_at, now()) WHERE id = p_job;
-    PERFORM wp_job_email(p_job, 'proposta', p_sender, p_day, p_period, true);   -- manual
+    IF v_pend.id IS NOT NULL THEN
+        PERFORM wp_job_email(p_job, 'proposta_alt', p_sender, p_day, p_period, true, wp_fmt_day(v_pend.day) || ' ' || wp_period_label(v_pend.period));
+    ELSE
+        PERFORM wp_job_email(p_job, 'proposta', p_sender, p_day, p_period, true);   -- manual
+    END IF;
 END $$;
 
 CREATE OR REPLACE FUNCTION wp_delivery_cancel(p_job bigint, p_sender text DEFAULT NULL) RETURNS void
@@ -1646,5 +1680,20 @@ CREATE POLICY wp_files_team_only ON storage.objects FOR ALL TO authenticated
 
 -- Clientes sem sessão só podem ENVIAR ficheiros do pedido (pasta pedidos/…); não conseguem ver nem apagar nada.
 DROP POLICY IF EXISTS wp_files_public_upload ON storage.objects;
+-- Anti-abuso: só se aceita um ficheiro se o caminho for pedidos/<token de um pedido ainda por enviar>/<ficheiro>, com no máximo 8 por pedido.
+CREATE OR REPLACE FUNCTION wp_upload_ok(p_name text) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE v_tok text;
+BEGIN
+    IF p_name !~ '^pedidos/[0-9a-f]{64}/[^/]{1,240}$' THEN RETURN false; END IF;
+    v_tok := split_part(p_name, '/', 2);
+    IF NOT EXISTS (SELECT 1 FROM jobs WHERE public_token = v_tok AND status = 'Pedido recebido' AND request_at IS NULL) THEN RETURN false; END IF;
+    RETURN (SELECT count(*) FROM storage.objects WHERE bucket_id = 'whiteprints-files' AND name LIKE 'pedidos/' || v_tok || '/%') < 8;
+END $$;
+GRANT EXECUTE ON FUNCTION wp_upload_ok(text) TO anon;
 CREATE POLICY wp_files_public_upload ON storage.objects FOR INSERT TO anon
-    WITH CHECK (bucket_id = 'whiteprints-files' AND name LIKE 'pedidos/%');
+    WITH CHECK (bucket_id = 'whiteprints-files' AND public.wp_upload_ok(name));
+-- Limite de 25 MB por ficheiro no próprio bucket (se esta versão do Supabase o permitir).
+DO $$ BEGIN
+    UPDATE storage.buckets SET file_size_limit = 26214400 WHERE id = 'whiteprints-files';
+EXCEPTION WHEN undefined_column THEN NULL; END $$;

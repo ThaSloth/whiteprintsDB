@@ -83,7 +83,8 @@ async function editCatalogItem(item) {
 }
 
 /* ---------- editor de linhas (itens de trabalhos e orçamentos) ---------- */
-function linesEditor({ catalog, lines, readOnly, defaultCat }) {
+function linesEditor({ catalog, lines, readOnly, defaultCat, onChange }) {
+  let ready = false; const changed = (now) => { if (ready && onChange && !locked) onChange(now); };
   const tbody = h("tbody");
   const totalsEl = h("div", { class: "totals" });
   const sel = h("select", { class: "catalog-select" }, catalog.map((c) =>
@@ -91,14 +92,14 @@ function linesEditor({ catalog, lines, readOnly, defaultCat }) {
   const headers = ["Descrição", "Especificações", "Categoria", "Qtd", "Preço unit. (€)", "IVA %"];
   let locked = !!readOnly;
 
-  const inp = (cls, value, extra) => h("input", { class: cls, type: "text", value, autocomplete: "off", disabled: locked, oninput: recalc, ...(extra || {}) });
+  const inp = (cls, value, extra) => h("input", { class: cls, type: "text", value, autocomplete: "off", disabled: locked, oninput: () => { recalc(); changed(false); }, ...(extra || {}) });
   /* Categoria da linha: vem do catálogo; nas linhas livres escolhe-se à mão (fica destacada até escolher). */
   const catSel = (value, catalogLine) => {
     const s = h("select", { class: "f-cat", disabled: locked, "aria-label": "Categoria da linha" },
       h("option", { value: "" }, "— escolher"), ITEM_CATS.map((c) => h("option", { value: c }, label(c))));
     s.value = value || "";
     const mark = () => s.classList.toggle("need", !s.value && !locked);
-    s.addEventListener("change", () => { mark(); recalc(); });
+    s.addEventListener("change", () => { mark(); recalc(); changed(false); });
     s._mark = mark; mark();
     return s;
   };
@@ -111,11 +112,12 @@ function linesEditor({ catalog, lines, readOnly, defaultCat }) {
       h("td", { class: "num sm", "data-l": "Qtd" }, inp("f-qty r", numText(l.quantity ?? 1), { inputMode: "decimal" })),
       h("td", { class: "num", "data-l": "Preço (€)" }, inp("f-price r", centsText(l.unit_price_cents || 0), { inputMode: "decimal" })),
       h("td", { class: "num sm", "data-l": "IVA %" }, inp("f-vat r", numText(l.vat_rate ?? 0), { inputMode: "decimal" })),
-      h("td", { class: "x" }, h("button", { type: "button", class: "icon", title: "Remover linha", "aria-label": "Remover linha", disabled: locked, onclick: () => { tr.remove(); recalc(); } }, "×")));
+      h("td", { class: "x" }, h("button", { type: "button", class: "icon", title: "Remover linha", "aria-label": "Remover linha", disabled: locked, onclick: () => { tr.remove(); recalc(); changed(true); } }, "×")));
     tr._catalogId = l.catalog_item_id ?? null;
     tbody.append(tr);
     recalc();
     if (focus) tr.querySelector(".f-desc").focus();
+    changed(true);
   }
   function read(strict) {
     const out = [];
@@ -165,6 +167,7 @@ function linesEditor({ catalog, lines, readOnly, defaultCat }) {
   (lines || []).forEach((l) => addLine(l));
   if (!(lines || []).length) recalc();
   if (locked) setLocked(true);
+  ready = true;
   return { el, getLines: () => read(true), setLocked, hasCategory: (c) => [...el.querySelectorAll(".f-cat")].some((s) => s.value === c) };
 }
 
@@ -323,7 +326,7 @@ function sendDialog({ title, text, subject, email, phone, note }) {
 const FULL_NAMES = { "André": "André Preguiça", "Marina": "Marina Carvalho" };
 const senderName = () => (S.me ? (FULL_NAMES[S.me.name] || S.me.name) : null);
 const mySign = () => `${S.me ? (FULL_NAMES[S.me.name] || S.me.name) : ""}\nwhiteprints`;
-const requestMessage = (url, name) => `Olá${name ? " " + name : ""},\n\nPara prepararmos o teu orçamento, pedimos-te que preenchas este pedido (demora cerca de 2 minutos):\n${url}\n\nObrigado,\n${mySign()}`;
+const requestMessage = (url, name) => `Olá${name ? " " + name : ""},\n\nPara prepararmos o teu orçamento, pedimos-te que preenchas este pedido:\n${url}\n\nObrigado,\n${mySign()}`;
 const quoteMessage = (job, url, total) => `Olá ${job.client_name},\n\nO orçamento #${job.reference} já está pronto. Podes vê-lo no link abaixo (é válido até ${fmtDateFull(addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS))}):\n${url}\n\nNa própria página podes aprová-lo, recusá-lo ou sugerir outro prazo.\n\nCumprimentos,\n${mySign()}`;
 
 /* Novo pedido para o cliente preencher: cria o trabalho («Pedido recebido») e o link. */
@@ -412,7 +415,27 @@ async function showJob({ jobId, clientId }) {
       F.paidAmt = h("input", { type: "text", inputMode: "decimal", placeholder: "Valor já pago (€)", value: job && !job.paid && Number(job.paid_amount_cents) > 0 ? centsText(job.paid_amount_cents) : "" });
       const payNote = h("span", { class: "muted pay-info" });
       F.notes = h("textarea", { rows: 2, value: (job && job.notes) || "" });
-      const editor = linesEditor({ catalog, lines: job ? job.items : [] });
+      let autoTimer = null, autoBusy = Promise.resolve(), autoDirty = false;
+      const autoNote = h("span", { class: "muted auto-note" });
+      /* Guarda só as linhas (sem mexer nos outros campos), logo que se acrescenta, remove ou edita uma linha. */
+      const flushLines = () => {
+        clearTimeout(autoTimer); autoTimer = null;
+        if (!job || !autoDirty) return autoBusy;
+        let items; try { items = editor.getLines(); } catch { return autoBusy; }   // linha incompleta: guarda quando estiver certa
+        autoDirty = false;
+        autoBusy = autoBusy.then(async () => {
+          const r = await run(() => API.saveJobItems(job.id, items), { quiet: true });
+          if (r.ok) { autoNote.textContent = "Linhas guardadas"; setTimeout(() => { if (autoNote.textContent === "Linhas guardadas") autoNote.textContent = ""; }, 2500); }
+          else { autoDirty = true; autoNote.textContent = "Não foi possível guardar as linhas — carregue em Guardar"; }
+        });
+        return autoBusy;
+      };
+      const editor = linesEditor({ catalog, lines: job ? job.items : [], onChange: (now) => {
+        if (!job) return;
+        autoDirty = true; clearTimeout(autoTimer);
+        if (now) flushLines(); else autoTimer = setTimeout(flushLines, 900);
+      } });
+      editor.el.querySelector(".bar").append(autoNote);
       const err = h("p", { class: "danger form-error", hidden: true });
       const problem = (t) => { err.textContent = t; err.hidden = false; };
       const grossNow = () => { try { return totalsOf(editor.getLines()).gross_cents; } catch { return null; } };
@@ -518,8 +541,13 @@ async function showJob({ jobId, clientId }) {
             h("div", { class: "muted" }, [job.quote_opened_at ? `Aberto pelo cliente a ${fmtDateFull(isoOfTimestamp(job.quote_opened_at))}` : "Ainda não aberto pelo cliente",
               job.quote_read_seconds ? `leu durante ${fmtDuration(job.quote_read_seconds)}` : null].filter(Boolean).join(" · "))),
             btn("Copiar link", () => copyLink("orcamento")),
-            btn("Enviar orçamento…", () => sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage(job, publicUrl("orcamento", job.public_token), total ?? 0),
-              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone }), "primary")));
+            btn("Enviar orçamento…", async () => {
+              await flushLines();
+              const g = grossNow();
+              if (!g || g <= 0) return inform("Orçamento a 0 €", "O orçamento está a 0 €: não é possível enviar o email ao cliente. Acrescente as linhas com os preços.", { error: true });
+              sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage(job, publicUrl("orcamento", job.public_token), total ?? 0),
+              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone });
+            }, "primary")));
           if (job.quote_update_requested) rows.push(h("div", { class: "grow warn" }, h("b", {}, "O cliente pediu a atualização do orçamento."), h("div", { class: "muted" }, "Reveja os preços e renove a validade.")),
             btn("Renovar validade (hoje)", async () => { if ((await run(() => API.renewQuote(job.id))).ok) { toast("Validade renovada."); await reload(); } }));
         } else if (job.public_token && job.quote_answer) {
