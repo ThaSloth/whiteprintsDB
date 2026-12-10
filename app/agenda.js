@@ -187,9 +187,9 @@ async function pageAgenda(root) {
   const seg = [["mes", "Mês"], ["semana", "Semana"], ["lista", "Lista"]].map(([k, t]) =>
     h("button", { type: "button", class: "seg-btn" + (f.view === k ? " on" : ""), onclick: () => { f.view = k; refresh(); } }, t));
   const bar = h("div", { class: "cal-bar" },
+    h("div", { class: "seg" }, seg),
     h("div", { class: "cal-nav" }, btn("‹", () => step(-1), null, { "aria-label": "Anterior" }), btn("Hoje", () => { f.date = today; refresh(); }), btn("›", () => step(1), null, { "aria-label": "Seguinte" })),
     h("h2", { class: "cal-title serif" }, agendaTitle(f, r)), h("div", { class: "spacer" }),
-    h("div", { class: "seg" }, seg),
     selectBox([["Toda a equipa", "all"], ...S.users.map((u) => [u.name, String(u.id)])], f.who, (v) => { f.who = v; refresh(); }),
     h("label", { class: "check" }, h("input", { type: "checkbox", checked: f.deadlines, onchange: (e) => { f.deadlines = e.target.checked; refresh(); } }), "Prazos e tarefas"));
   const legend = h("div", { class: "cal-legend" }, EVENT_KINDS.map((k) => h("span", { class: `k-${k}` }, label(k))),

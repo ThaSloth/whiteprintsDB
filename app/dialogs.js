@@ -12,12 +12,13 @@ const refresh = () => (window.renderPage ? window.renderPage() : null);
 /* ---------- clientes, contactos ---------- */
 async function editClient(client) {
   const vals = await formDialog({
-    title: client ? "Editar cliente" : "Novo cliente", values: client || { source: "outro", status: "lead" }, required: ["name"], validate: checkPhone,
+    title: client ? "Editar cliente" : "Novo cliente", values: client || { source: "outro", status: "lead", auto_emails: true }, required: ["name"], validate: checkPhone,
     fields: [
       { key: "name", label: "Nome" }, { key: "tax_id", label: "NIF" }, { key: "email", label: "Email" },
       { key: "phone", label: "Telefone" }, { key: "address", label: "Morada" },
       { key: "source", label: "Como chegou", type: "select", options: opts(CLIENT_SOURCES) },
       { key: "status", label: "Estado", type: "select", options: opts(CLIENT_STATUSES) },
+      { key: "auto_emails", label: "Emails automáticos", type: "checkbox", text: "Enviar emails automáticos a este cliente (produção, entrega…). Desligue se tratam tudo por WhatsApp." },
       { key: "vendus_ref", label: "Ref. no Vendus" }, { key: "notes", label: "Notas", type: "textarea" },
     ],
   });
@@ -70,7 +71,7 @@ async function editCatalogItem(item) {
     onDelete: item ? () => confirmDialog("Apagar item", `Apagar «${item.name}» do catálogo? Os orçamentos e trabalhos que já o usam não mudam.`, { yes: "Apagar", danger: true }) : null,
     fields: [
       { key: "name", label: "Nome" }, { key: "category", label: "Categoria", type: "select", options: opts(CATEGORIES) },
-      { key: "unit", label: "Unidade" }, { key: "unit_price_cents", label: "Preço unitário (€, s/ IVA)", type: "money" },
+      { key: "unit", label: "Unidade" }, { key: "unit_price_cents", label: "Preço unitário (€)", type: "money" },
       { key: "vat_rate", label: "IVA %", type: "number" }, { key: "description", label: "Descrição", type: "textarea" },
       { key: "active", label: "Ativo", type: "checkbox", text: "Aparece nos orçamentos" },
     ],
@@ -191,6 +192,11 @@ async function uploadFiles(fileList, { client, jobs, jobId, kind, approved, exis
   }
 }
 
+async function removeStoredFile(f) {
+  const res = await API.deleteFile(f.id);
+  if (res && res.storage_path && res.remaining === 0) await sb.storage.from(BUCKET).remove([res.storage_path]);
+}
+
 /* Painel de ficheiros de um cliente (todos os trabalhos) ou de um trabalho. */
 function filesPanel({ client, jobId }) {
   const host = h("div", { class: "files-panel" });
@@ -200,7 +206,7 @@ function filesPanel({ client, jobId }) {
   async function load() {
     const r = await run(() => API.files(jobId ? null : client.id, jobId || null));
     if (!r.ok) return;
-    rows = r.value;
+    rows = r.value.filter((f) => f.kind !== "fatura");   // as faturas têm bloco próprio no trabalho
     draw();
   }
   async function add(files) {
@@ -210,7 +216,7 @@ function filesPanel({ client, jobId }) {
       title: "Adicionar ficheiros", ok: "Enviar", values: { kind: "outro", approved: false },
       intro: `${files.length} ficheiro(s): ${[...files].map((f) => f.name).join(", ")}`,
       fields: [
-        { key: "kind", label: "Tipo", type: "select", options: opts(FILE_KINDS) },
+        { key: "kind", label: "Tipo", type: "select", options: opts(FILE_KINDS.filter((k) => k !== "fatura")) },
         ...(jobId ? [] : [{ key: "job_id", label: "Trabalho", type: "select", none: "— sem trabalho (geral)", options: jobs.map((j) => ({ label: `${orderNo(j.reference)} · ${j.client_name}`, value: j.id })) }]),
         { key: "approved", label: "Aprovado", type: "checkbox", text: "Já está aprovado (arte final aprovada é copiada ao repetir um trabalho)" },
       ],
@@ -371,6 +377,7 @@ async function openJob({ jobId, clientId } = {}) {
   refresh();
 }
 
+let reopenTab = null;     // separador a abrir quando um trabalho novo é guardado a meio
 async function showJob({ jobId, clientId }) {
   const load = await run(async () => {
     const [clients, catalog, job] = await Promise.all([API.clients(), API.catalog(true), jobId ? API.job(jobId) : null]);
@@ -428,7 +435,7 @@ async function showJob({ jobId, clientId }) {
       const stepsBar = h("div", { class: "steps" });
       const tabsBar = h("div", { class: "tabs" });
       const tabBody = h("div", { class: "tab-body" });
-      let tab = "notas", filesP = null;
+      let tab = reopenTab || "notas", filesP = null; reopenTab = null;
 
       function renderHead() {
         clear(head); clear(origin);
@@ -442,7 +449,9 @@ async function showJob({ jobId, clientId }) {
         if (live && ns.cancel) menu.push(["Cancelar trabalho", cancelJob, true]);
         if (menu.length) menu.push(null);
         menu.push(["Repetir trabalho…", doRepeat], ["Imprimir orçamento", doPrint], null, ["Apagar trabalho…", doDelete, true]);
-        head.append(h("h2", { class: "serif" }, `${orderNo(job.reference)} · ${job.client_name}`), h("div", { class: "spacer" }),
+        head.append(h("h2", { class: "serif" }, `${orderNo(job.reference)} · ${job.client_name}`),
+          h("button", { type: "button", class: "client-link", title: "Abrir a ficha do cliente", "aria-label": "Abrir a ficha do cliente", onclick: () => { location.hash = `#/clientes/${job.client_id}`; closeJob(null); } }, "↗"),
+          h("div", { class: "spacer" }),
           live && ns.reopen ? btn("Reabrir em «Em orçamento»", () => setStatus("Em orçamento"), "primary") : null,
           live && ns.back ? btn(`← ${ns.back}`, () => move(ns.back)) : null,
           live && ns.next ? btn(`${ns.next} →`, () => move(ns.next), "primary") : null,
@@ -529,7 +538,8 @@ async function showJob({ jobId, clientId }) {
             btn("Cancelar entrega", async () => { if (await confirmDialog("Cancelar entrega", "O cliente recebe um email a avisar e a pedir nova data.", { yes: "Cancelar entrega", no: "Voltar", danger: true })) await redo(() => API.deliveryCancel(job.id), "Entrega cancelada. O cliente foi avisado."); })));
         });
         if (!list.length && job.status === "Completo") rows.push(h("div", { class: "del-row" }, h("div", { class: "grow" }, h("b", {}, "Sem entrega marcada"),
-            h("div", { class: "muted" }, job.ready_notified_at ? "O aviso «pronto» já foi enviado ao cliente." : "O cliente ainda não foi avisado de que está pronto.")),
+            h("div", { class: "muted" }, job.ready_notified_at ? "O aviso «pronto» já foi enviado ao cliente." : "O cliente ainda não foi avisado de que está pronto."),
+            job.client_auto_emails === false ? h("div", { class: "warn-note" }, "Este cliente não recebe emails automáticos. Estes botões enviam na mesma, se quiser.") : null),
           btn("Propor data…", async () => { if (await proposeDeliveryDialog(job)) await renderDelivery(); }, "primary"),
           btn(job.ready_notified_at ? "Reenviar aviso" : "Enviar aviso «pronto»", async () => { if ((await run(() => API.resendReady(job.id))).ok) { toast("Aviso enviado ao cliente."); } })));
         rows.forEach((x) => delBar.append(x)); delBar.hidden = !rows.length;
@@ -574,17 +584,17 @@ async function showJob({ jobId, clientId }) {
         clear(tabsBar); clear(tabBody);
         const open = job ? (job.tasks || []).filter((t) => t.status !== "feito").length : 0;
         const evs = job ? (job.events || []).length : 0;
-        const defs = job ? [["notas", "Notas"], ["ficheiros", "Ficheiros"], ["tarefas", open ? `Tarefas · ${open}` : "Tarefas"], ...(evs ? [["agenda", `Agenda · ${evs}`]] : [])] : [["notas", "Notas"], ["x", "Ficheiros e tarefas"]];
-        defs.forEach(([k, t]) => tabsBar.append(h("button", { type: "button", class: "tab" + (tab === k ? " on" : ""), disabled: k === "x",
-          onclick: () => { tab = k; renderTabs(); } }, t)));
+        const defs = job ? [["notas", "Notas"], ["ficheiros", "Ficheiros"], ["tarefas", open ? `Tarefas · ${open}` : "Tarefas"], ...(evs ? [["agenda", `Agenda · ${evs}`]] : [])] : [["notas", "Notas"], ["ficheiros", "Ficheiros"], ["tarefas", "Tarefas"]];
+        defs.forEach(([k, t]) => tabsBar.append(h("button", { type: "button", class: "tab" + (tab === k ? " on" : ""), 
+          onclick: () => { if (!job && k !== "notas") { save(k); return; } tab = k; renderTabs(); } }, t)));
         if (tab === "notas") tabBody.append(F.notes);
         else if (tab === "agenda") tabBody.append(h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo evento", async () => { if (await editEvent(null, { job_id: job.id, client_id: job.client_id })) reload(); }, "primary")), eventsTable(job.events || [], reload)));
         else if (tab === "ficheiros") { filesP = filesPanel({ client: { id: job.client_id, name: job.client_name }, jobId: job.id }); tabBody.append(filesP.el); }
         else tabBody.append(tasksView());
-        if (!job) tabBody.append(h("p", { class: "muted", style: { marginTop: "10px" } }, "Guarde o trabalho primeiro para poder juntar ficheiros e tarefas."));
+        if (!job) tabBody.append(h("p", { class: "muted", style: { marginTop: "10px" } }, "Ao abrir Ficheiros ou Tarefas, o trabalho é guardado e fica logo pronto para receber ficheiros."));
       }
 
-      async function save() {
+      async function save(nextTab) {
         err.hidden = true;
         if (!F.client.value) return problem("Crie primeiro um cliente (ecrã Clientes).");
         let items;
@@ -605,7 +615,7 @@ async function showJob({ jobId, clientId }) {
         const saved = await run(() => API.saveJob(data, items));
         if (!saved.ok) return;
         toast("Trabalho guardado com sucesso.");
-        if (!job) close(saved.value);        // trabalho novo: reabre já guardado, para continuar a trabalhar nele
+        if (!job) { if (typeof nextTab === "string") reopenTab = nextTab; close(saved.value); }        // trabalho novo: reabre já guardado, para continuar a trabalhar nele
         else await reload();                 // trabalho existente: a janela fica aberta
       }
 
@@ -627,10 +637,42 @@ async function showJob({ jobId, clientId }) {
           ),
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
+      /* Fatura: bloco à parte (não aparece na lista de ficheiros). */
+      const invBar = h("div", { class: "inv-bar" });
+      const invPicker = h("input", { type: "file", hidden: true });
+      let invRows = [];
+      async function loadInv() {
+        if (!job) return;
+        const r = await run(() => API.files(null, job.id)); if (!r.ok) return;
+        invRows = r.value.filter((f) => f.kind === "fatura"); drawInv();
+      }
+      function drawInv() {
+        clear(invBar);
+        if (!job) return;
+        invBar.append(h("span", { class: "lab" }, "Fatura"));
+        invRows.forEach((f) => invBar.append(h("span", { class: "inv-item" },
+          h("button", { type: "button", class: "inv-name", onclick: () => run(() => openStored(f.storage_path, f.name, false)) }, f.name),
+          btn("Remover", async () => {
+            if (!(await confirmDialog("Remover fatura", `Remover «${f.name}»?`, { yes: "Remover", danger: true }))) return;
+            if ((await run(() => removeStoredFile(f))).ok) loadInv();
+          }, "flat"))));
+        invBar.append(btn(invRows.length ? "+ Outra fatura" : "+ Anexar fatura", () => invPicker.click(), invRows.length ? "flat" : null),
+          invRows.length ? null : h("span", { class: "muted" }, "Fica à parte dos outros ficheiros."), invPicker);
+      }
+      invPicker.addEventListener("change", async () => {
+        const file = invPicker.files[0]; invPicker.value = ""; if (!file) return;
+        const r = await run(async () => {
+          toast("A enviar…");
+          await uploadFiles([file], { client: { id: job.client_id, name: job.client_name }, jobs: [job], jobId: job.id, kind: "fatura", approved: false, existing: invRows });
+        });
+        if (r.ok) toast("Fatura anexada.");
+        await loadInv();
+      });
+      drawInv(); loadInv();
       renderHead(); renderTabs();
-      return h("div", { class: "modal-body" }, head, stepsBar, origin, holdBar, banner, reqBar, delBar, grid, editor.el,
+      return h("div", { class: "modal-body" }, head, stepsBar, origin, holdBar, banner, reqBar, delBar, grid, editor.el, invBar,
         tabsBar, tabBody, err,
-        h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close(openNext)), btn("Guardar", save, "primary")));
+        h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close(openNext)), btn("Guardar", () => save(), "primary")));
     },
   }).then((r) => (typeof r === "number" ? r : null));
 }

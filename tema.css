@@ -275,3 +275,23 @@ input[type=checkbox]:checked::after{content:"";width:8px;height:4px;border-left:
   .row-card{gap:10px}
 }
 .filters .search{flex:0 1 420px}
+a.pill-btn{text-decoration:none;display:inline-block}
+th.r+th,td.r+td{padding-left:28px}
+/* seletor Mês/Semana/Lista: botão ativo nunca cortado, posição fixa */
+.seg{display:inline-flex;gap:2px;padding:3px;overflow:visible;flex:none}
+.seg-btn{border:0!important;border-radius:999px;min-width:78px;text-align:center;white-space:nowrap;box-shadow:none}
+.seg-btn.on{background:#ece9e2;color:#0b0b0b;box-shadow:none}
+.cal-title{min-width:230px;white-space:nowrap}
+@media(max-width:900px){.cal-title{min-width:0;flex:1 1 100%;order:5}}
+.cal-bar select{min-width:130px}
+table.data th.r{font:400 10px var(--mono);letter-spacing:.14em}
+table.data td.r,table.data td.b.r{font:400 14px var(--sans);font-variant-numeric:tabular-nums;color:var(--ink)}
+.inv-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0 4px;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.inv-bar .lab{font:400 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);min-width:64px}
+.inv-name{background:none;border:0;padding:0;color:var(--ink);font:500 14px var(--sans);text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.tag.inv{color:var(--accent);border-color:#4a463c}
+.sec-sub{font:400 10px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin:18px 0 6px}
+.inv-item{display:inline-flex;align-items:center;gap:6px}
+.client-link{width:32px;height:32px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted);font-size:15px;margin-left:12px;cursor:pointer;flex:none;align-self:center}
+.client-link:hover{color:#000;background:var(--ink);border-color:var(--ink)}
+.warn-note{color:#d9b36a;font-size:13px;margin-top:4px}

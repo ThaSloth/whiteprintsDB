@@ -134,9 +134,9 @@ async function pageClient(root, id) {
   const [files] = [null];
   void files;
   const openJobs = ov.jobs.filter((j) => !["Entregue", "Cancelado"].includes(j.status)).length;
-  const bits = [c.phone, c.email, c.tax_id ? `NIF ${c.tax_id}` : null, c.address, `Chegou por: ${label(c.source)}`, c.vendus_ref ? `Vendus: ${c.vendus_ref}` : null].filter(Boolean);
+  const bits = [c.phone, c.email, c.tax_id ? `NIF ${c.tax_id}` : null, c.address, `Chegou por: ${label(c.source)}`, c.vendus_ref ? `Vendus: ${c.vendus_ref}` : null, c.auto_emails === false ? "Sem emails automáticos" : null].filter(Boolean);
   const tabs = {
-    Trabalhos: () => table(["Nº", "Categorias", "Estado", "Prazo", "Pagamento", { t: "Valor s/ IVA", r: true }], ov.jobs.map((j) => ({
+    Trabalhos: () => table(["Nº", "Categorias", "Estado", "Prazo", "Pagamento", { t: "Valor", r: true }], ov.jobs.map((j) => ({
       onClick: () => openJob({ jobId: j.id }),
       cells: [{ t: orderNo(j.reference), b: true }, catTags(j), statusCell(j), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
     })), { empty: "Este cliente ainda não tem trabalhos." }),
@@ -175,7 +175,7 @@ async function pageClient(root, id) {
     h("p", { class: "muted" }, bits.join("  ·  ")), c.notes ? h("p", { class: "notes" }, c.notes) : null,
     h("div", { class: "chips" },
       h("span", { class: "chip" }, h("b", {}, String(openJobs)), " em curso"),
-      h("span", { class: "chip" }, h("b", {}, eur(ov.billed_net_cents)), " entregue (s/ IVA)")),
+      h("span", { class: "chip" }, h("b", {}, eur(ov.billed_net_cents)), " entregue")),
     bar, body);
 }
 
@@ -193,6 +193,7 @@ function statusCell(j) {
 async function pageJobs(root) {
   if (F.pendingJobStatus) { F.jobs.status = F.pendingJobStatus; F.pendingJobStatus = null; }
   const jobs = await API.jobs();
+  const invJobs = new Set(((await API.files(null, null).catch(() => [])) || []).filter((f) => f.kind === "fatura").map((f) => f.job_id));
   const host = h("div"), total = h("p", { class: "total" }), pillsHost = h("div", { class: "pills" });
   const FILTERS = [["Em curso", "open"], ["Todos", "all"], ["Por entregar", "Completo"], ["Por cobrar", "unpaid"]];
   const draw = () => {
@@ -200,13 +201,13 @@ async function pageJobs(root) {
     const shown = jobs.filter((j) => (f.status === "all" || (f.status === "open" && !["Entregue", "Cancelado"].includes(j.status)) || (f.status === "unpaid" && !!payInfo(j)) || j.status === f.status)
       && matches(f.q, j.client_name, j.reference, "#" + j.reference, j.notes));
     clear(host);
-    const head = ["Nº", "Cliente", "Estado", "Prazo de entrega", { t: "Valor s/ IVA", r: true }];
+    const head = ["Nº", "Cliente", "Estado", "Prazo de entrega", { t: "Valor", r: true }];
     const rowOf = (j) => {
       const pi = payInfo(j), cats = (j.cats || []).map(label).join(" · ");
       return {
         onClick: () => openJob({ jobId: j.id }),
         cells: [{ t: orderNo(j.reference), c: "muted" }, { node: h("span", { class: "nm2" }, h("b", {}, j.client_name), cats ? h("i", {}, cats) : null) },
-          { node: h("span", {}, statusCell(j).node, pi ? h("span", { class: "tag" + (pi.overdue ? " danger" : ""), style: { marginLeft: "10px" } }, pi.overdue ? "Em atraso" : "Por cobrar") : null) },
+          { node: h("span", {}, statusCell(j).node, pi ? h("span", { class: "tag" + (pi.overdue ? " danger" : ""), style: { marginLeft: "10px" } }, pi.overdue ? "Em atraso" : "Por cobrar") : null, invJobs.has(j.id) ? h("span", { class: "tag inv", title: "Tem fatura anexada", style: { marginLeft: "8px" } }, "Fatura") : null) },
           dueCell(j.due_date, j.delivered_on, j.status === "Entregue" || j.status === "Cancelado"), moneyCell(j.net_cents)],
       };
     };
@@ -219,7 +220,7 @@ async function pageJobs(root) {
         F.jobs.showHold ? h("div", { class: "held" }, table(head, held.map(rowOf))) : null));
     }
     if (!shown.length) host.append(emptyNote(jobs.length ? "Nenhum trabalho com estes filtros." : "Ainda não há trabalhos. Crie um com «+ Novo trabalho»."));
-    total.textContent = live.length ? `${live.length} trabalho(s) · ${eur(live.reduce((s, j) => s + j.net_cents, 0))} s/ IVA` : "";
+    total.textContent = live.length ? `${live.length} trabalho(s) · ${eur(live.reduce((s, j) => s + j.net_cents, 0))}` : "";
     clear(pillsHost).append(FILTERS.map(([t, v]) => h("button", { type: "button", class: "pill-btn" + (f.status === v ? " on" : ""), onclick: () => { F.jobs.status = v; draw(); } }, t)),
       h("span", { class: "spacer" }), searchBox("Pesquisar…", f.q, (v) => { F.jobs.q = v; draw(); }));
   };
@@ -339,26 +340,35 @@ async function printReport(r, key) {
 }
 
 /* ---------- Catálogo ---------- */
+F.catalog = { q: "" };
 async function pageCatalog(root) {
   const items = await API.catalog(false);
   const missing = items.filter((c) => c.active && !c.unit_price_cents).length;
-  root.append(pageHeader("Catálogo", btn("+ Novo item", async () => { if (await editCatalogItem(null)) refresh(); }, "primary")),
-    missing ? h("p", { class: "notice" }, `${missing} item(ns) ativo(s) ainda sem preço. Clique num item para definir o preço — é o que aparece nos trabalhos e orçamentos.`) : null,
-    table(["Serviço / produto", "Categoria", "Unidade", { t: "Preço s/ IVA", r: true }, { t: "IVA", r: true }, "Ativo", ""], items.map((c) => ({
+  const host = h("div");
+  const draw = () => {
+    clear(host);
+    const rows = items.filter((c) => matches(F.catalog.q, c.name, c.category, c.unit));
+    host.append(table(["Serviço / produto", "Categoria", { t: "Preço", r: true }, ""], rows.map((c) => ({
       onClick: async () => { if (await editCatalogItem(c)) refresh(); },
-      cells: [{ t: c.name, b: true }, label(c.category), c.unit, c.unit_price_cents ? moneyCell(c.unit_price_cents) : { t: "por definir", r: true, c: "danger" },
-        { t: `${numText(c.vat_rate)}%`, r: true }, c.active ? "Sim" : { t: "Não", c: "muted" },
+      cells: [{ node: h("span", {}, c.name, c.active ? null : h("span", { class: "tag", style: { marginLeft: "8px" } }, "Inativo")), b: true }, label(c.category), c.unit_price_cents ? moneyCell(c.unit_price_cents) : { t: "por definir", r: true, c: "danger" },
         { node: moreMenu([["Apagar item…", async () => {
           if (await confirmDialog("Apagar item", `Apagar «${c.name}» do catálogo? Os orçamentos e trabalhos que já o usam não mudam.`, { yes: "Apagar", danger: true })
             && (await run(() => API.remove("catalog_items", c.id))).ok) refresh();
         }, true]]) }],
-    })), { empty: "O catálogo está vazio." }));
+    })), { empty: items.length ? "Nenhum item corresponde." : "O catálogo está vazio." }));
+  };
+  root.append(pageHeader("Catálogo", btn("+ Novo item", async () => { if (await editCatalogItem(null)) refresh(); }, "primary")),
+    catalogSwitch("catalogo"),
+    missing ? h("p", { class: "notice" }, `${missing} item(ns) ativo(s) ainda sem preço. Clique num item para definir o preço — é o que aparece nos trabalhos e orçamentos.`) : null,
+    h("div", { class: "filters" }, searchBox("Procurar no catálogo…", F.catalog.q, (v) => { F.catalog.q = v; draw(); })), host);
+  draw();
 }
 
 /* ---------- Ficheiros (todos os ficheiros: recentes e por cliente) ---------- */
 F.files = { view: "recentes", client: null, q: "" };
 async function pageFiles(root) {
-  const [files, clients] = await Promise.all([API.files(null, null), API.clients()]);
+  const [allFiles, clients] = await Promise.all([API.files(null, null), API.clients()]);
+  const files = allFiles.filter((f) => f.kind !== "fatura");
   const names = new Map(clients.map((c) => [c.id, c.name]));
   const host = h("div"), pillsHost = h("div", { class: "pills" });
   const VIEWS = [["recentes", "Recentes"], ["clientes", "Por cliente"], ["arte final", "Artes finais"], ["prova", "Provas"]];
@@ -440,6 +450,76 @@ async function openSearch() {
     else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); draw2(); }
     else if (e.key === "Enter" && items[sel]) { e.preventDefault(); go(items[sel]); }
   });
-  const r = await run(async () => { const [clients, jobs, files] = await Promise.all([API.clients(), API.jobs(), API.files(null, null)]); return { clients, jobs, files, names: new Map(clients.map((c) => [c.id, c.name])) }; });
+  const r = await run(async () => { const [clients, jobs, files] = await Promise.all([API.clients(), API.jobs(), API.files(null, null)]); return { clients, jobs, files: files.filter((f) => f.kind !== "fatura"), names: new Map(clients.map((c) => [c.id, c.name])) }; });
   if (r.ok) { data = r.value; draw(); }
+}
+
+
+/* ---------- Faturas (todas as faturas: mais recentes e por cliente) ---------- */
+F.invoices = { q: "" };
+async function pageInvoices(root) {
+  const [allFiles, clients] = await Promise.all([API.files(null, null), API.clients()]);
+  const files = allFiles.filter((f) => f.kind === "fatura");
+  const names = new Map(clients.map((c) => [c.id, c.name]));
+  const host = h("div");
+  const draw = () => {
+    const q = F.invoices.q.trim();
+    clear(host);
+    let rows = files.filter((x) => matches(q, x.name, names.get(x.client_id), x.job_ref ? orderNo(x.job_ref) : ""));
+    const recent = !q;
+    if (recent) rows = rows.slice(0, 5);
+    const oneClient = q && new Set(rows.map((x) => x.client_id)).size === 1;
+    host.append(h("p", { class: "sec-sub" }, recent ? "Mais recentes" : oneClient ? `${names.get(rows[0].client_id)} · ${rows.length} fatura${rows.length === 1 ? "" : "s"}` : `${rows.length} resultado${rows.length === 1 ? "" : "s"}`),
+      table(["Data", "Fatura", "Cliente", "Trabalho", ""], rows.map((x) => ({
+        onClick: () => run(() => openStored(x.storage_path, x.name, false)),
+        cells: [{ t: fmtDate(isoOfTimestamp(x.created_at)), c: "muted" }, { t: x.name, b: true },
+          { node: h("a", { href: `#/clientes/${x.client_id}`, onclick: (e) => e.stopPropagation() }, names.get(x.client_id) || "—") },
+          x.job_ref ? orderNo(x.job_ref) : { node: h("span", { class: "tag" }, "Só cliente") },
+          { node: moreMenu([["Abrir", () => run(() => openStored(x.storage_path, x.name, false))], ["Descarregar", () => run(() => openStored(x.storage_path, x.name, true))],
+            ...(x.job_id ? [["Abrir trabalho", () => openJob({ jobId: x.job_id })]] : []),
+            null,
+            ["Remover fatura…", async () => {
+              if (await confirmDialog("Remover fatura", `Remover «${x.name}»? O ficheiro é apagado da cloud.`, { yes: "Remover", danger: true }) && (await run(() => removeStoredFile(x))).ok) refresh();
+            }, true]]) }],
+      })), { empty: files.length ? "Nenhuma fatura corresponde." : "Ainda não há faturas. Carregue a primeira em «+ Carregar fatura»." }),
+      recent && files.length > 5 ? h("p", { class: "muted", style: { marginTop: "14px" } }, "Para ver as outras, procure o cliente.") : null);
+  };
+  root.append(pageHeader("Faturas", btn("+ Carregar fatura", async () => { if (await uploadInvoiceDialog(clients)) refresh(); }, "primary")),
+    h("div", { class: "filters" }, searchBox("Procurar cliente ou fatura…", F.invoices.q, (v) => { F.invoices.q = v; draw(); })), host);
+  draw();
+}
+
+/* Carregar uma fatura: ficheiro + cliente + (opcional) trabalho. Sem trabalho fica só ligada ao cliente. */
+async function uploadInvoiceDialog(clients) {
+  if (!clients.length) { inform("Faturas", "Crie primeiro um cliente (ecrã Clientes)."); return false; }
+  return (await openModal({
+    title: "Carregar fatura",
+    body: (close) => {
+      const file = h("input", { type: "file", accept: "application/pdf,image/*,.xml" });
+      const cli = h("select", {}, h("option", { value: "" }, "— escolha o cliente —"), clients.map((c) => h("option", { value: c.id }, c.name)));
+      const job = h("select", { disabled: true }, h("option", { value: "" }, "— só ao cliente (geral) —"));
+      const err = h("p", { class: "form-error", hidden: true });
+      let jobs = [];
+      cli.addEventListener("change", async () => {
+        clear(job); job.append(h("option", { value: "" }, "— só ao cliente (geral) —")); jobs = []; job.disabled = !cli.value;
+        if (!cli.value) return;
+        const r = await run(() => API.jobs(Number(cli.value))); if (!r.ok) return;
+        jobs = r.value; jobs.forEach((j) => job.append(h("option", { value: j.id }, `${orderNo(j.reference)}${j.cats && j.cats.length ? " · " + j.cats.map(label).join(" · ") : ""}`)));
+      });
+      const send = async () => {
+        err.hidden = true;
+        if (!file.files[0]) { err.textContent = "Escolha o ficheiro da fatura."; err.hidden = false; return; }
+        if (!cli.value) { err.textContent = "Escolha o cliente."; err.hidden = false; return; }
+        const client = clients.find((c) => c.id === Number(cli.value));
+        const r = await run(async () => { toast("A enviar…"); await uploadFiles([file.files[0]], { client, jobs, jobId: job.value ? Number(job.value) : null, kind: "fatura", approved: false, existing: [] }); });
+        if (r.ok) { toast("Fatura carregada."); close(true); }
+      };
+      return h("div", { class: "modal-body" },
+        h("label", { class: "field" }, h("span", { class: "lab" }, "Ficheiro"), file),
+        h("label", { class: "field" }, h("span", { class: "lab" }, "Cliente *"), cli),
+        h("label", { class: "field" }, h("span", { class: "lab" }, "Trabalho (opcional)"), job),
+        h("p", { class: "muted" }, "Se não escolher trabalho, a fatura fica só ligada ao cliente."), err,
+        h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Cancelar", () => close(false)), btn("Carregar", send, "primary")));
+    },
+  })) === true;
 }

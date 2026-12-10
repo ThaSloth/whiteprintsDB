@@ -209,7 +209,7 @@ const editRoll = (roll) => cxEditRecord({
   validate: (v) => cxPos(v.width_m, "A largura") || cxPos(v.length_m, "O comprimento"),
   fields: [
     { key: "name", label: "Nome (ex.: A0 · Papel mate)" }, { key: "width_m", label: "Largura do rolo (m)", type: "number", dec: 3 },
-    { key: "length_m", label: "Comprimento do rolo (m)", type: "number", dec: 2 }, { key: "price_cents", label: "Preço do rolo (€, s/ IVA)", type: "money" },
+    { key: "length_m", label: "Comprimento do rolo (m)", type: "number", dec: 2 }, { key: "price_cents", label: "Preço do rolo (€)", type: "money" },
     { key: "notes", label: "Notas", type: "textarea" }],
 });
 const editVinyl = (item) => cxEditRecord({
@@ -217,14 +217,14 @@ const editVinyl = (item) => cxEditRecord({
   validate: (v) => cxPos(v.width_m, "A largura"),
   fields: [
     { key: "name", label: "Nome / cor (ex.: Preto mate)" }, { key: "width_m", label: "Largura do vinil (m)", type: "number", dec: 3 },
-    { key: "cost_m2_cents", label: "Custo por m² (€, s/ IVA)", type: "money" }, { key: "notes", label: "Notas", type: "textarea" }],
+    { key: "cost_m2_cents", label: "Custo por m² (€)", type: "money" }, { key: "notes", label: "Notas", type: "textarea" }],
 });
 const editTape = (item) => cxEditRecord({
   table: "tapes", item, titles: ["Nova fita de transferência", "Editar fita de transferência"], defaults: { width_m: 0.3, length_m: 50, price_cents: 0 },
   validate: (v) => cxPos(v.width_m, "A largura") || cxPos(v.length_m, "O comprimento"),
   fields: [
     { key: "name", label: "Nome (ex.: Fita 30 cm)" }, { key: "width_m", label: "Largura do rolo (m)", type: "number", dec: 3 },
-    { key: "length_m", label: "Comprimento do rolo (m)", type: "number", dec: 2 }, { key: "price_cents", label: "Preço do rolo (€, s/ IVA)", type: "money" },
+    { key: "length_m", label: "Comprimento do rolo (m)", type: "number", dec: 2 }, { key: "price_cents", label: "Preço do rolo (€)", type: "money" },
     { key: "notes", label: "Notas", type: "textarea" }],
 });
 
@@ -278,7 +278,7 @@ async function cxEditSettings(S, which, rolls) {
   if (plant) {
     values.mode = p.mode;
     fields.unshift({ key: "mode", label: "Cálculo por defeito", type: "select", options: [{ label: "Por tabela de formato", value: "format" }, { label: "Por custo + margem", value: "margin" }] });
-    for (const f of CX_FORMATS.slice().reverse()) { values["price_" + f.k] = p.prices[f.k]; fields.push({ key: "price_" + f.k, label: `Preço ${f.k} (€, s/ IVA)`, type: "number", dec: 2 }); }
+    for (const f of CX_FORMATS.slice().reverse()) { values["price_" + f.k] = p.prices[f.k]; fields.push({ key: "price_" + f.k, label: `Preço ${f.k} (€)`, type: "number", dec: 2 }); }
     for (const f of CX_FORMATS.slice().reverse()) {
       const ref = cxRefRoll(S, f.k, rolls); values["ref_" + f.k] = ref ? ref.id : null;
       fields.push({ key: "ref_" + f.k, label: `Rolo de referência de ${f.k}`, type: "select", none: "— sem referência (sem ajuste)", options: rolls.map((r) => ({ label: r.name, value: r.id })) });
@@ -314,7 +314,7 @@ async function cxEditCards(S, prod = "cards", what = "cartões de visita") {
   if (hasCorners) fields.push({ key: "corners", label: "Cantos redondos: acréscimo no pack de 1000 (€)", type: "number", dec: 2 });
   const vals = await formDialog({
     title: `Preços — ${what}`, wide: true, values, fields, ok: "Guardar",
-    intro: "Preços do pack, sem IVA. Quantidades fora da tabela usam o preço por unidade do escalão mais baixo, sem passar o preço do escalão seguinte.",
+    intro: "Preços do pack. Quantidades fora da tabela usam o preço por unidade do escalão mais baixo, sem passar o preço do escalão seguinte.",
     validate: (v) => cxBad(v, fields.map((f) => ({ key: f.key, label: f.label }))),
   });
   if (!vals) return false;
@@ -335,7 +335,7 @@ async function cxEditSheets(S) {
   }
   const vals = await formDialog({
     title: "Preços — impressão A3 a A6", wide: true, values, fields, ok: "Guardar",
-    intro: "Preço por folha da frente, sem IVA. O frente e verso é sempre 2× a frente.",
+    intro: "Preço por folha da frente. O frente e verso é sempre 2× a frente.",
     validate: (v) => cxBad(v, fields.map((f) => ({ key: f.key, label: f.label }))),
   });
   if (!vals) return false;
@@ -350,7 +350,7 @@ async function cxEditSheets(S) {
 async function cxEditLabour(S) {
   const vals = await formDialog({
     title: "Valor por hora — mão de obra", values: { hour: S.labour.hour }, ok: "Guardar", required: ["hour"],
-    intro: "Valor por hora, sem IVA, que a calculadora propõe por defeito.",
+    intro: "Valor por hora que a calculadora propõe por defeito.",
     fields: [{ key: "hour", label: "Valor por hora (€)", type: "number", dec: 2 }],
     validate: (v) => (typeof v.hour === "number" && v.hour >= 0 ? null : "Indique um valor por hora válido."),
   });
@@ -371,7 +371,7 @@ function cxLabourTab(body, S) {
     if (!(hr > 0)) { out.append(h("p", { class: "muted" }, "Indique as horas de trabalho.")); return; }
     if (!(wk >= 1)) { out.append(h("p", { class: "muted" }, "Indique o número de trabalhadores (pelo menos 1).")); return; }
     const labour = Math.round(hr * rt * wk * 100) / 100, total = Math.round((labour + ex) * 100) / 100;
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(total))),
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(total))),
       cxLine(`${numText(hr, 2)} h × ${cxEur(rt)} × ${wk} ${wk === 1 ? "trabalhador" : "trabalhadores"}`, cxEur(labour)));
     if (ex > 0) out.append(cxLine("Extra", cxEur(ex)));
     sv.set({ name: `Mão de Obra - ${numText(hr, 2)} h - ${wk} ${wk === 1 ? "trabalhador" : "trabalhadores"}${ex > 0 ? " + extra" : ""}`, category: "mao de obra", cents: Math.round(total * 100) });
@@ -408,7 +408,7 @@ async function pageCalc(root) {
     : cxState.tab === "labour"
     ? [["Editar valor por hora", async () => { if (await cxEditLabour(S)) { cxState.lrate = null; refresh(); } }]]
     : [["Editar custos e margem", async () => { if (await cxEditSettings(S, "vinyl", rolls)) refresh(); }], ["Gerir vinis", async () => { await manageVinyls(); refresh(); }], ["Gerir fitas", async () => { await manageTapes(); refresh(); }]];
-  root.append(pageHeader("Calculadora", moreMenu(actions, { title: "Definições da calculadora", text: "Definições" })), tabs, body);
+  root.append(pageHeader("Catálogo", moreMenu(actions, { title: "Definições da calculadora", text: "Definições" })), catalogSwitch("calculadora"), tabs, body);
   if (cxState.tab === "print") cxPrintTab(body, S, rolls); else if (cxState.tab === "cards") cxCardsTab(body, S); else if (cxState.tab === "flyers") cxFlyersTab(body, S); else if (cxState.tab === "sheets") cxSheetsTab(body, S); else if (cxState.tab === "labour") cxLabourTab(body, S); else cxVinylTab(body, S, vinyls, tapes);
 }
 
@@ -443,7 +443,7 @@ function cxPrintTab(body, S, rolls) {
       out.append(h("p", { class: "notice" }, byFormat ? `O formato ${cxState.fmt} não cabe na largura do rolo (${cxM(roll.width_m)}). Escolha outro rolo ou outro formato.`
         : `O trabalho (${cxM(w)} × ${cxM(l)}) não cabe na largura do rolo (${cxM(roll.width_m)}). Escolha outro rolo ou reduza a largura.`)); return;
     }
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(r.final))));
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(r.final))));
     const typeName = { photo: "Fotografia/Cartaz", cad_color: "Plantas a Cores", cad_bw: "Plantas a Preto" }[cxState.profile];
     sv.set({ name: `Impressão de Grandes Formatos - ${typeName} - ${byFormat ? r.fm.k : `${numText(w, 2)} x ${numText(l, 2)} m`}`, category: "impressao", cents: Math.round(r.perCopy * 100) });
     if (mode === "format") {
@@ -512,7 +512,7 @@ function cxVinylTab(body, S, vinyls, tapes) {
       const one = cxVinyl(S, [{ ...lines[0], copies: 1 }], tape, cxNumIn(fExtra.value));
       sv.set({ name: `Vinil de Recorte - ${dims(lines[0])}`, category: "vinil de recorte", cents: Math.round(one.final * 100) });
     } else sv.set({ name: `Vinil de Recorte - ${lines.map((x) => dims(x) + (x.copies > 1 ? ` (×${x.copies})` : "")).join(" + ")}`, category: "vinil de recorte", cents: Math.round(r.final * 100) });
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(r.final))),
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(r.final))),
       cxLine("Preço calculado pela margem", cxEur(r.calc)), cxLine("Preço por m² do trabalho", cxEur(r.perM2)), cxLine("Área do trabalho (retângulos)", cxM2(r.area)),
       cxLine("Custo total", cxEur(r.cost)), cxLine("Lucro bruto", cxEur(r.profit)), cxLine("Margem real", `${numText(r.realMargin * 100, 1)}%`),
       r.tapeNarrow ? h("p", { class: "notice" }, "A fita escolhida é mais estreita do que alguma peça: confirme a fita.") : null);
@@ -545,7 +545,7 @@ function cxCardsTab(body, S) {
     const q = Math.round(cxNumIn(qty.value));
     if (!(q >= 1)) { out.append(h("p", { class: "muted" }, "Indique a quantidade de cartões.")); return; }
     const r = cxCards(S, sides.value, q, corners.checked);
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(r.total))),
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(r.total))),
       cxLine("Preço por cartão", `${numText(r.perCard, 3)} €`));
     sv.set({ name: `Cartões de Visita - ${sides.value === "fb" ? "Frente e Verso" : "Frente"} - Pack ${q}${corners.checked ? " - Cantos redondos" : ""}`, category: "impressao", cents: Math.round(r.total * 100) });
   }
@@ -576,7 +576,7 @@ function cxSheetsTab(body, S) {
     if (!(q >= 1)) { out.append(h("p", { class: "muted" }, "Indique a quantidade de folhas.")); return; }
     const front = S.sheets[fmt.value][gram.value], both = sides.value === "fb";
     const per = Math.round(front * (both ? 2 : 1) * 100) / 100, total = Math.round(per * q * 100) / 100;
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(total))),
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(total))),
       cxLine("Preço por folha", cxEur(per)), cxLine("Quantidade", `${q} folha${q === 1 ? "" : "s"}`));
     sv.set({ name: `Impressão Cor - ${both ? "Frente e Verso" : "Frente"} - ${fmt.value} - ${gram.value}g`, category: "impressao", cents: Math.round(per * 100) });
   }
@@ -599,7 +599,7 @@ function cxFlyersTab(body, S) {
     const q = Math.round(cxNumIn(qty.value));
     if (!(q >= 1)) { out.append(h("p", { class: "muted" }, "Indique a quantidade de flyers.")); return; }
     const r = cxCards(S, sides.value, q, false, size.value === "a5" ? "flyer_a5" : "flyer_a6");
-    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL (sem IVA)"), h("b", {}, cxEur(r.total))),
+    out.append(h("div", { class: "calc-final" }, h("span", {}, "PREÇO FINAL"), h("b", {}, cxEur(r.total))),
       cxLine("Preço por flyer", `${numText(r.perCard, 3)} €`));
     sv.set({ name: `Flyers ${size.value === "a5" ? "A5" : "A6"} - ${sides.value === "fb" ? "Frente e Verso" : "Frente"} - Pack ${q}`, category: "impressao", cents: Math.round(r.total * 100) });
   }

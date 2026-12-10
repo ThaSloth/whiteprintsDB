@@ -156,6 +156,8 @@ ALTER TABLE job_items DROP CONSTRAINT IF EXISTS job_items_category_check;
 ALTER TABLE job_items ADD CONSTRAINT job_items_category_check CHECK (category IN ('design','impressao','mao de obra','outro'));
 
 -- Stand-by: o trabalho fica guardado (com o mesmo estado) mas sai das listas e dos números do Hoje.
+-- Emails automáticos ao cliente (produção, entrega…): desligado para quem tratamos por WhatsApp/telefone.
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS auto_emails BOOLEAN NOT NULL DEFAULT true;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS on_hold    BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS hold_since DATE;
 -- Dia em que o orçamento foi feito (a validade de 7 dias úteis conta daqui).
@@ -526,7 +528,7 @@ DECLARE v_job jsonb;
 BEGIN
     SELECT x INTO v_job FROM (
         SELECT to_jsonb(j) || jsonb_build_object(
-            'client_name', c.name, 'client_email', c.email, 'client_phone', c.phone,
+            'client_name', c.name, 'client_email', c.email, 'client_auto_emails', c.auto_emails, 'client_phone', c.phone,
             'client_address', c.address, 'client_tax_id', c.tax_id,
             'repeat_ref', (SELECT r.reference FROM jobs r WHERE r.id = j.repeat_of_job_id)) AS x
         FROM jobs j JOIN clients c ON c.id = j.client_id WHERE j.id = p_id
@@ -1373,13 +1375,15 @@ BEGIN
 END $$;
 
 -- Mensagens ao cliente (todas as automáticas saem daqui). p_kind: producao | pronto | proposta | confirmada | recusada | cancelada_nos
-CREATE OR REPLACE FUNCTION wp_job_email(p_job bigint, p_kind text, p_sender text DEFAULT NULL, p_day date DEFAULT NULL, p_period text DEFAULT NULL) RETURNS void
+-- p_force = true: envio MANUAL (botões da equipa) — sai mesmo que o cliente tenha os emails automáticos desligados.
+DROP FUNCTION IF EXISTS wp_job_email(bigint, text, text, date, text);
+CREATE OR REPLACE FUNCTION wp_job_email(p_job bigint, p_kind text, p_sender text DEFAULT NULL, p_day date DEFAULT NULL, p_period text DEFAULT NULL, p_force boolean DEFAULT false) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE j jobs; c clients; v_app text; v_link text; v_sub text; v_txt text; v_sign text; v_ref text;
 BEGIN
     SELECT * INTO j FROM jobs WHERE id = p_job; IF NOT FOUND THEN RETURN; END IF;
     SELECT * INTO c FROM clients WHERE id = j.client_id;
-    IF coalesce(btrim(c.email), '') = '' THEN RETURN; END IF;
+    IF coalesce(btrim(c.email), '') = '' OR (NOT c.auto_emails AND NOT p_force) THEN RETURN; END IF;
     SELECT value INTO v_app FROM app_settings WHERE key = 'app_url';
     IF v_app IS NULL THEN RETURN; END IF;
     v_link := rtrim(v_app, '/') || '/entrega.html?t=' || j.public_token;
@@ -1495,7 +1499,7 @@ BEGIN
     SELECT * INTO v_conf FROM deliveries WHERE job_id = p_job AND status = 'confirmed' LIMIT 1;
     INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (p_job, p_day, p_period, 'proposed', 'us', v_conf.id);
     UPDATE jobs SET ready_notified_at = coalesce(ready_notified_at, now()) WHERE id = p_job;
-    PERFORM wp_job_email(p_job, 'proposta', p_sender, p_day, p_period);
+    PERFORM wp_job_email(p_job, 'proposta', p_sender, p_day, p_period, true);   -- manual
 END $$;
 
 CREATE OR REPLACE FUNCTION wp_delivery_cancel(p_job bigint, p_sender text DEFAULT NULL) RETURNS void
@@ -1509,7 +1513,7 @@ END $$;
 CREATE OR REPLACE FUNCTION wp_resend_ready(p_job bigint, p_sender text DEFAULT NULL) RETURNS void
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
-    PERFORM wp_job_email(p_job, 'pronto', p_sender);
+    PERFORM wp_job_email(p_job, 'pronto', p_sender, NULL, NULL, true);   -- manual
     UPDATE jobs SET ready_notified_at = coalesce(ready_notified_at, now()) WHERE id = p_job;
 END $$;
 

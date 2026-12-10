@@ -38,7 +38,7 @@ async function openBell() {
     if (typeof jobId === "number") openJob({ jobId });
   });
 }
-const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["ficheiros", "Ficheiros"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
+const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["ficheiros", "Ficheiros"], ["catalogo", "Catálogo"], ["faturas", "Faturas"], ["relatorio", "Relatório"]];
 const NAV_SHORT = { agenda: "Agenda", trabalhos: "Trab.", clientes: "Clientes" };
 const NAV_SEP_BEFORE = "relatorio";               // linha de separação: as estatísticas ficam por baixo de tudo o resto
 const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
@@ -170,7 +170,7 @@ window.renderPage = async function renderPage() {
   if (!view || !S.me) return;
   const { page, id, arg } = parseRoute();
   const token = ++renderToken;
-  document.querySelectorAll(".nav-links a").forEach((a) => a.classList.toggle("on", a.dataset.k === page));
+  document.querySelectorAll(".nav-links a").forEach((a) => a.classList.toggle("on", a.dataset.k === (page === "calculadora" ? "catalogo" : page)));
   const scroll = view.scrollTop;
   const fresh = h("div", { class: "page" });
   try {
@@ -181,6 +181,7 @@ window.renderPage = async function renderPage() {
     else if (page === "relatorio") await pageReport(fresh, arg);
     else if (page === "ficheiros") await pageFiles(fresh);
     else if (page === "catalogo") await pageCatalog(fresh);
+    else if (page === "faturas") await pageInvoices(fresh);
     else if (page === "calculadora") await pageCalc(fresh);
     else await pageToday(fresh);
   } catch (e) {

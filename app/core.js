@@ -266,7 +266,12 @@ function dueCell(iso, deliveredOn, done) {
 const moneyCell = (c) => ({ t: eur(c), r: true });
 function emptyNote(text) { return h("p", { class: "empty" }, text); }
 function sectionLabel(text) { return h("h3", { class: "section" }, text); }
-const PAGE_NUM = { Hoje: 1, "Agenda e Tarefas": 2, Clientes: 3, Trabalhos: 4, Ficheiros: 5, "Catálogo": 6, Calculadora: 7, "Relatório": 8 };
+const PAGE_NUM = { Hoje: 1, "Agenda e Tarefas": 2, Clientes: 3, Trabalhos: 4, Ficheiros: 5, "Catálogo": 6, Faturas: 7, "Relatório": 8 };
+/* Catálogo e Calculadora vivem juntos: um só item no menu, com este seletor por baixo do título. */
+function catalogSwitch(active) {
+  return h("div", { class: "pills", style: { margin: "4px 0 14px" } }, [["catalogo", "Itens do catálogo"], ["calculadora", "Calculadora"]].map(([k, t]) =>
+    h("a", { href: `#/${k}`, class: "pill-btn" + (active === k ? " on" : "") }, t)));
+}
 function pageHeader(title, ...actions) {
   const n = PAGE_NUM[title];
   return h("div", { class: "page-head" }, h("div", {}, n ? h("div", { class: "sec-label" }, h("b", {}, pad2(n)), title) : null, h("h1", {}, title)), h("div", { class: "spacer" }), actions);

@@ -11,11 +11,15 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 
 ## NOVO ASPETO E MENU SIMPLIFICADO (10 dez. 2026) — LER PRIMEIRO
 - Tema escuro «Noite», igual ao site (também nas páginas de pedido, orçamento e entrega).
-- Menu numerado: Hoje, Agenda e Tarefas, Clientes, Trabalhos, Ficheiros, Catálogo, Calculadora | Relatório. Pesquisa em tudo com ⌘K (ou Ctrl+K). No telemóvel, barra em baixo com «Mais».
+- Menu numerado: Hoje, Agenda e Tarefas, Clientes, Trabalhos, Ficheiros, Catálogo (com a Calculadora lá dentro) | Relatório. Pesquisa em tudo com ⌘K (ou Ctrl+K). No telemóvel, barra em baixo com «Mais».
 - **Hoje** simplificado: lista «Hoje e a seguir», «Por fazer», «Por cobrar» e o faturado do mês no canto. Sem frase do dia.
+- **Catálogo e Calculadora** juntos: um só item no menu, com seletor «Itens do catálogo / Calculadora» e pesquisa nos itens.
+- **Faturas** (novo, item 07): as 5 mais recentes, pesquisa por cliente/fatura e «+ Carregar fatura» (ligada a um trabalho ou só ao cliente). No trabalho há um bloco «Fatura» à parte dos ficheiros normais (podem ser várias) e a lista de Trabalhos mostra a etiqueta «Fatura».
+- **Emails automáticos por cliente:** caixa «Emails automáticos» ao criar/editar o cliente. Desligada = o sistema não envia nenhum email automático a esse cliente (produção, pronto, entrega). Os avisos internos para info@ mantêm-se. **Requer correr o `supabase_setup.sql`.** Os botões manuais («Enviar aviso pronto», «Propor data») enviam sempre, com um aviso na janela.
+- No trabalho, a seta ↗ ao lado do nome abre a ficha do cliente.
 - **Ficheiros** (novo): recentes e por cliente, com filtros Artes finais / Provas.
 - Ações menos usadas (apagar, stand-by, cancelar, repetir, imprimir, bloquear entregas, definições da calculadora) estão no menu «⋯».
-- Sem alterações à base de dados nesta ronda (o SQL e a função send-email são iguais ao pacote anterior; se ainda não os instalaram, instalem-nos também).
+- Base de dados: nova coluna `auto_emails` nos clientes (correr o `supabase_setup.sql`). A função send-email não mudou desde o pacote anterior; se ainda não a atualizaram, atualizem.
 - Ordem: 1) executar `supabase_setup.sql`; 2) atualizar o código da função `send-email`; 3) carregar os ficheiros para o GitHub **sem mexer em config.js nem CNAME**.
 
 ## Guardar sem fechar; orçamento sem valor no email (8 dez. 2026)
