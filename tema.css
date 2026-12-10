@@ -295,3 +295,11 @@ table.data td.r,table.data td.b.r{font:400 14px var(--sans);font-variant-numeric
 .client-link{width:32px;height:32px;border:1px solid var(--line);border-radius:50%;background:transparent;color:var(--muted);font-size:15px;margin-left:12px;cursor:pointer;flex:none;align-self:center}
 .client-link:hover{color:#000;background:var(--ink);border-color:var(--ink)}
 .warn-note{color:#d9b36a;font-size:13px;margin-top:4px}
+.rp-stats{grid-template-columns:repeat(5,1fr)!important}
+@media(max-width:1100px){.rp-stats{grid-template-columns:repeat(3,1fr)!important}}
+@media(max-width:860px){.rp-stats{grid-template-columns:repeat(2,1fr)!important}}
+.pager{display:flex;align-items:center;justify-content:center;gap:18px;margin-top:22px}
+.pager .pg-n{font:400 11px var(--mono);letter-spacing:.14em;color:var(--muted)}
+.pager .btn[disabled]{opacity:.35;cursor:default}
+.card.stat{display:flex;flex-direction:column;gap:8px;padding:20px 22px}
+.card.stat .n{line-height:1.1}

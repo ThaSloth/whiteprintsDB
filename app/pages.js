@@ -287,6 +287,7 @@ async function pageReport(root, arg) {
     h("div", { class: "rp-stats" },
       stat("Faturado", eur(billed),
         ch == null ? `${pm}${upto}: ${eur(base)}` : [h("b", { class: ch >= 0 ? "ok" : "danger" }, `${ch >= 0 ? "▲" : "▼"} ${Math.abs(ch)} %`), ` vs ${pm}${upto} (${eur(base)})`]),
+      stat("Falta", eur(Math.max(goal - billed, 0)), goal <= 0 ? "Sem objetivo definido" : billed >= goal ? "Objetivo atingido" : `para chegar aos ${eur(goal)}`),
       stat("Objetivo", eur(goal), `${goPct} % atingido · `, h("button", { type: "button", class: "linklike", onclick: editGoal }, "editar")),
       stat("Trabalhos", String(count), `${pm}: ${r.prev_jobs_count}`),
       stat("Valor médio", eur(avg), `${pm}: ${eur(r.prev_avg_cents)}`)),
@@ -365,7 +366,8 @@ async function pageCatalog(root) {
 }
 
 /* ---------- Ficheiros (todos os ficheiros: recentes e por cliente) ---------- */
-F.files = { view: "recentes", client: null, q: "" };
+F.files = { view: "recentes", client: null, q: "", page: 0 };
+const PAGE_SIZE = 10;
 async function pageFiles(root) {
   const [allFiles, clients] = await Promise.all([API.files(null, null), API.clients()]);
   const files = allFiles.filter((f) => f.kind !== "fatura");
@@ -380,25 +382,30 @@ async function pageFiles(root) {
       const by = new Map();
       files.forEach((x) => by.set(x.client_id, (by.get(x.client_id) || 0) + 1));
       const tiles = [...by.entries()].map(([id, n]) => ({ id, n, name: names.get(id) || "Sem cliente" })).filter((t) => matches(f.q, t.name)).sort((a, b) => a.name.localeCompare(b.name, "pt"));
-      host.append(tiles.length ? h("div", { class: "f-tiles" }, tiles.map((t) => h("button", { type: "button", class: "f-tile", onclick: () => { f.client = t.id; draw(); } }, h("b", {}, t.name), h("span", {}, `${t.n} ficheiro${t.n === 1 ? "" : "s"}`))))
+      host.append(tiles.length ? h("div", { class: "f-tiles" }, tiles.map((t) => h("button", { type: "button", class: "f-tile", onclick: () => { f.client = t.id; f.page = 0; draw(); } }, h("b", {}, t.name), h("span", {}, `${t.n} ficheiro${t.n === 1 ? "" : "s"}`))))
         : emptyNote("Ainda não há ficheiros. Junta-os na ficha de um cliente ou de um trabalho."));
       return;
     }
     let rows = files.filter((x) => (f.client == null || x.client_id === f.client) && (f.view !== "arte final" && f.view !== "prova" || x.kind === f.view)
       && matches(f.q, x.name, names.get(x.client_id), x.job_ref ? orderNo(x.job_ref) : ""));
-    if (f.view === "recentes" && f.client == null && !f.q) rows = rows.slice(0, 40);
-    if (f.client != null) host.append(h("p", { class: "muted", style: { marginBottom: "10px" } }, btn(`← Todos os clientes`, () => { f.client = null; draw(); }, "flat"), ` ${names.get(f.client) || ""}`));
+    const onlyRecent = f.view === "recentes" && f.client == null && !f.q;      // «Recentes»: só as 10 mais recentes, sem páginas
+    const pages = onlyRecent ? 1 : Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+    if (f.page >= pages) f.page = pages - 1;
+    rows = onlyRecent ? rows.slice(0, PAGE_SIZE) : rows.slice(f.page * PAGE_SIZE, (f.page + 1) * PAGE_SIZE);
+    if (f.client != null) host.append(h("p", { class: "muted", style: { marginBottom: "10px" } }, btn(`← Todos os clientes`, () => { f.client = null; f.page = 0; draw(); }, "flat"), ` ${names.get(f.client) || ""}`));
     host.append(table(["Ficheiro", "Cliente", "Trabalho", "Tipo", { t: "Quando", r: true }], rows.map((x) => ({
       onClick: () => openFile(x),
       cells: [{ t: x.name, b: true }, { node: h("a", { href: `#/clientes/${x.client_id}`, class: "muted", onclick: (e) => e.stopPropagation() }, names.get(x.client_id) || "—") },
         x.job_ref ? orderNo(x.job_ref) : "—", { node: h("span", {}, label(x.kind), x.approved ? h("span", { class: "tag ok", style: { marginLeft: "8px" } }, "Aprovado") : null) },
         { t: fmtDate(isoOfTimestamp(x.created_at)), r: true, c: "muted" }],
-    })), { empty: files.length ? "Nenhum ficheiro corresponde." : "Ainda não há ficheiros. Junta-os na ficha de um cliente ou de um trabalho." }));
+    })), { empty: files.length ? "Nenhum ficheiro corresponde." : "Ainda não há ficheiros. Junta-os na ficha de um cliente ou de um trabalho." }),
+      pages > 1 ? h("div", { class: "pager" }, btn("‹ Anterior", () => { f.page--; draw(); }, "flat", { disabled: f.page === 0 }), h("span", { class: "pg-n" }, `${f.page + 1} / ${pages}`),
+        btn("Seguinte ›", () => { f.page++; draw(); }, "flat", { disabled: f.page >= pages - 1 })) : null);
   };
   const drawPills = () => {
     const f = F.files;
-    clear(pillsHost).append(VIEWS.map(([v, t]) => h("button", { type: "button", class: "pill-btn" + (f.view === v ? " on" : ""), onclick: () => { f.view = v; f.client = null; drawPills(); draw(); } }, t)),
-      h("span", { class: "spacer" }), searchBox("Pesquisar ficheiro…", f.q, (v) => { f.q = v; draw(); }));
+    clear(pillsHost).append(VIEWS.map(([v, t]) => h("button", { type: "button", class: "pill-btn" + (f.view === v ? " on" : ""), onclick: () => { f.view = v; f.client = null; f.page = 0; drawPills(); draw(); } }, t)),
+      h("span", { class: "spacer" }), searchBox("Pesquisar ficheiro…", f.q, (v) => { f.q = v; f.page = 0; draw(); }));
   };
   const upload = async () => {
     const vals = await formDialog({ title: "Carregar ficheiro", ok: "Continuar", required: ["client_id"], values: {},

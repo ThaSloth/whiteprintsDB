@@ -18,7 +18,7 @@ async function editClient(client) {
       { key: "phone", label: "Telefone" }, { key: "address", label: "Morada" },
       { key: "source", label: "Como chegou", type: "select", options: opts(CLIENT_SOURCES) },
       { key: "status", label: "Estado", type: "select", options: opts(CLIENT_STATUSES) },
-      { key: "auto_emails", label: "Emails automáticos", type: "checkbox", text: "Enviar emails automáticos a este cliente (produção, entrega…). Desligue se tratam tudo por WhatsApp." },
+      { key: "auto_emails", label: "Emails automáticos", type: "checkbox", text: "Enviar emails automáticos" },
       { key: "vendus_ref", label: "Ref. no Vendus" }, { key: "notes", label: "Notas", type: "textarea" },
     ],
   });
