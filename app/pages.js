@@ -61,6 +61,12 @@ async function pageToday(root) {
   [...(a.overdue_tasks || []), ...(a.due_tasks || []), ...(a.mine || [])].forEach((t) => { if (!tseen.has(t.id)) { tseen.add(t.id); tasks.push(t); } });
   const taskRow = (t) => rowCard(t.title, [t.client_name, t.job_ref ? orderNo(t.job_ref) : null].filter(Boolean).join(" · "), t.due_date,
     async () => { if (await editTask(t)) refresh(); }, { taskId: t.id });
+  /* Pedidos recebidos que ainda não têm preços: é aqui que se vai criar e enviar o orçamento. */
+  const toQuote = a.to_quote || [];
+  const quoteBox = toQuote.length ? h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por orçamentar"), h("span", {}, String(toQuote.length))),
+    toQuote.slice(0, 6).map((j) => h("div", { class: "row-card", tabindex: 0, onclick: () => openJob({ jobId: j.id }), onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) openJob({ jobId: j.id }); } },
+      h("div", { class: "grow" }, h("b", {}, `${orderNo(j.reference)} · ${j.client_name}`), j.notes ? h("div", { class: "muted" }, String(j.notes).replace(/^Pedido do cliente:\s*/, "").split("\n")[0].slice(0, 70)) : null),
+      h("span", { class: "tag" }, "Pedido")))) : null;
   const todoBox = h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por fazer"), h("span", {}, tasks.length ? String(tasks.length) : "")),
     tasks.length ? tasks.slice(0, 6).map(taskRow) : h("p", { class: "empty-note" }, "Nada por fazer."));
 
@@ -98,7 +104,7 @@ async function pageToday(root) {
   root.append(h("div", { class: "page-head" },
     h("div", {}, h("div", { class: "sec-label" }, h("b", {}, "01"), "Hoje"), h("h1", {}, niceDay(today))),
     h("div", { class: "spacer" }), h("div", { class: "fat" }, h("span", { class: "lab" }, "Faturado no mês"), h("b", {}, eur(billed)))),
-    h("div", { class: "hoje-grid" }, listBox, h("div", { class: "hoje-col" }, todoBox, unpaidBox)));
+    h("div", { class: "hoje-grid" }, listBox, h("div", { class: "hoje-col" }, quoteBox, todoBox, unpaidBox)));
 }
 function rowCard(title, subtitle, due, onClick, { status, taskId } = {}) {
   const late = due && daysBetween(todayISO(), due) < 0;

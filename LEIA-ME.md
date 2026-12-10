@@ -17,6 +17,8 @@ Faça as partes 1 → 2 → 3, uma vez só (≈ 20 minutos).
 - **Faturas** (novo, item 07): as 5 mais recentes, pesquisa por cliente/fatura e «+ Carregar fatura» (ligada a um trabalho ou só ao cliente). No trabalho há um bloco «Fatura» à parte dos ficheiros normais (podem ser várias) e a lista de Trabalhos mostra a etiqueta «Fatura».
 - **Emails automáticos por cliente:** caixa «Emails automáticos» ao criar/editar o cliente. Desligada = o sistema não envia nenhum email automático a esse cliente (produção, pronto, entrega). Os avisos internos para info@ mantêm-se. **Requer correr o `supabase_setup.sql`.** Os botões manuais («Enviar aviso pronto», «Propor data») enviam sempre, com um aviso na janela.
 - No trabalho, a seta ↗ ao lado do nome abre a ficha do cliente.
+- **Pedido do cliente:** ao enviar o formulário, o pedido é aplicado logo (passa a «Em orçamento», com contactos, notas e ficheiros). Os ficheiros anexados abrem em pré-visualização grande. No Hoje há a caixa «Por orçamentar».
+- **Entrega (cliente):** só confirma a data proposta, propõe outra ou pede contacto; não cancela nem reagenda. Há janelas «Tem a certeza?» nas decisões. O orçamento já não pede data de entrega.
 - **Ficheiros** (novo): recentes e por cliente, com filtros Artes finais / Provas.
 - Ações menos usadas (apagar, stand-by, cancelar, repetir, imprimir, bloquear entregas, definições da calculadora) estão no menu «⋯».
 - Base de dados: nova coluna `auto_emails` nos clientes (correr o `supabase_setup.sql`). A função send-email não mudou desde o pacote anterior; se ainda não a atualizaram, atualizem.

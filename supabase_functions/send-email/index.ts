@@ -22,7 +22,7 @@ function layout(innerHtml: string, footer: string) {
 // Texto simples → HTML: parágrafos, e cada link vira botão.
 function textToHtml(text: string) {
   return esc(text).split(/\n{2,}/).map((p) => "<p style=\"margin:0 0 14px\">" + p.replace(/\n/g, "<br>").replace(/(https?:\/\/[^\s<]+)/g, (u) =>
-    `</p><p style="margin:0 0 14px"><a href="${u}" style="display:inline-block;background:#1d1d1b;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none">${/entrega\.html/.test(u) ? "Escolher / ver entrega" : /orcamento\.html/.test(u) ? "Ver orçamento" : /pedido\.html/.test(u) ? "Preencher pedido" : "Abrir"}</a></p><p style="margin:0 0 14px">`) + "</p>").join("").replace(/<p style="margin:0 0 14px"><\/p>/g, "");
+    `</p><p style="margin:0 0 14px"><a href="${u}" style="display:inline-block;background:#1d1d1b;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none">${/entrega\.html/.test(u) ? "Escolher / Ver entrega" : /orcamento\.html/.test(u) ? "Ver orçamento" : /pedido\.html/.test(u) ? "Preencher pedido" : "Abrir"}</a></p><p style="margin:0 0 14px">`) + "</p>").join("").replace(/<p style="margin:0 0 14px"><\/p>/g, "");
 }
 async function resend(payload: Record<string, unknown>) {
   const r = await fetch("https://api.resend.com/emails", { method: "POST", headers: { Authorization: `Bearer ${Deno.env.get("RESEND_API_KEY")}`, "Content-Type": "application/json" }, body: JSON.stringify(payload) });

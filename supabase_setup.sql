@@ -585,6 +585,10 @@ BEGIN
         'in_proof', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.due_date NULLS LAST, x.id), '[]'::jsonb)
                      FROM (SELECT j.*, c.name AS client_name FROM jobs j JOIN clients c ON c.id = j.client_id
                            WHERE j.status = 'Em prova' AND NOT j.on_hold) x),
+        -- Pedidos recebidos ainda sem preços: faltam orçamentar.
+        'to_quote', (SELECT coalesce(jsonb_agg(to_jsonb(x) ORDER BY x.request_at NULLS LAST, x.id), '[]'::jsonb)
+                     FROM (SELECT j.*, c.name AS client_name FROM jobs j JOIN clients c ON c.id = j.client_id
+                           WHERE j.status = 'Em orçamento' AND NOT j.on_hold AND wp_job_gross(j.id) = 0) x),
         'events', wp_list_events(p_today, v_limit, NULL, NULL),
         'counts', (SELECT jsonb_object_agg(s.st, (SELECT count(*) FROM jobs j WHERE j.status = s.st AND NOT j.on_hold))
                    FROM (VALUES ('Pedido recebido'), ('Em orçamento'), ('Adjudicado'), ('Em criação'), ('Em prova'), ('Em produção'), ('Completo'), ('Entregue')) AS s(st)),
@@ -1201,8 +1205,10 @@ BEGIN
                                      'details', left(p_data ->> 'details', 4000), 'due_date', nullif(p_data ->> 'due_date', ''),
                                      'art', p_data ->> 'art', 'files', v_files)
     WHERE id = j.id;
+    -- O pedido do cliente é aplicado logo: contactos, linhas por preencher, ficheiros e passa a «Em orçamento» (sem passos manuais).
+    PERFORM wp_apply_request(j.id, (now() AT TIME ZONE 'Europe/Lisbon')::date);
     SELECT name INTO c FROM clients WHERE id = j.client_id;
-    PERFORM wp_notify('pedido', j.id, 'Novo pedido · #' || j.reference || ' ' || c, 'O cliente preencheu o pedido.' || E'\n' || coalesce(nullif(p_data ->> 'name', ''), c) || ' · ' || v_email || ' · ' || (p_data ->> 'phone') || CASE WHEN nullif(p_data ->> 'due_date', '') IS NOT NULL THEN E'\nPrazo pretendido: ' || to_char((p_data ->> 'due_date')::date, 'DD/MM/YYYY') ELSE '' END);
+    PERFORM wp_notify('pedido', j.id, 'Novo pedido · #' || j.reference || ' ' || c, 'O cliente enviou o pedido: já está em «Em orçamento», à espera de preços.' || E'\n' || coalesce(nullif(p_data ->> 'name', ''), c) || ' · ' || v_email || ' · ' || (p_data ->> 'phone') || CASE WHEN nullif(p_data ->> 'due_date', '') IS NOT NULL THEN E'\nPrazo pretendido: ' || to_char((p_data ->> 'due_date')::date, 'DD/MM/YYYY') ELSE '' END);
     RETURN jsonb_build_object('ok', true, 'reference', j.reference);
 END $$;
 
@@ -1213,7 +1219,8 @@ BEGIN
     SELECT * INTO j FROM jobs WHERE public_token = p_token AND length(p_token) >= 32;
     IF NOT FOUND THEN RETURN jsonb_build_object('state', 'invalid'); END IF;
     SELECT name INTO c FROM clients WHERE id = j.client_id;
-    v_state := CASE WHEN j.status = 'Em orçamento' THEN 'open'
+    v_state := CASE WHEN j.status = 'Em orçamento' AND wp_job_gross(j.id) > 0 THEN 'open'
+                    WHEN j.status = 'Em orçamento' THEN 'pending'
                     WHEN j.quote_answer = 'recusado' OR j.status = 'Cancelado' THEN 'declined'
                     WHEN j.status IN ('Pedido recebido') THEN 'pending'
                     ELSE 'approved' END;
@@ -1549,9 +1556,13 @@ BEGIN
     IF j.status <> 'Completo' THEN RAISE EXCEPTION 'Este pedido não está disponível para entrega neste momento.'; END IF;
     IF p_period NOT IN ('manha','tarde') OR p_day IS NULL THEN RAISE EXCEPTION 'Escolhe um dia e um período.'; END IF;
     IF NOT wp_slot_ok(p_day, p_period) THEN RAISE EXCEPTION 'Esse período já não está disponível. Escolhe outro, por favor.'; END IF;
+    -- O cliente não reagenda nem cancela (evita abusos): com data confirmada, só falando connosco.
     SELECT * INTO v_conf FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1;
-    IF FOUND AND wp_period_start(v_conf.day, v_conf.period) - now() < interval '24 hours' THEN
-        RAISE EXCEPTION 'Já só é possível alterar a entrega até 24 h antes. Fala connosco, por favor.'; END IF;
+    IF v_conf.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM deliveries WHERE job_id = j.id AND status = 'proposed') THEN
+        RAISE EXCEPTION 'A entrega já está confirmada. Para alterar, fala connosco, por favor.'; END IF;
+    -- Pedido já enviado e a aguardar a nossa resposta: não se repete.
+    IF EXISTS (SELECT 1 FROM deliveries WHERE job_id = j.id AND status = 'pending') THEN
+        RAISE EXCEPTION 'Já recebemos o teu pedido de entrega e respondemos em breve.'; END IF;
     UPDATE deliveries SET status = 'cancelled', updated_at = now() WHERE job_id = j.id AND status IN ('pending','proposed');
     INSERT INTO deliveries (job_id, day, period, status, by_who, replaces) VALUES (j.id, p_day, p_period, 'pending', 'client', v_conf.id) RETURNING id INTO v_id;
     SELECT name INTO c FROM clients WHERE id = j.client_id;
@@ -1580,14 +1591,11 @@ BEGIN
         PERFORM wp_delivery_event(d.id);
         PERFORM wp_notify('entrega_confirmada', j.id, 'Entrega confirmada pelo cliente · #' || j.reference || ' ' || c, wp_fmt_day(d.day) || ' ' || wp_period_label(d.period));
     ELSIF p_action = 'contactar' THEN
+        IF EXISTS (SELECT 1 FROM deliveries WHERE job_id = j.id AND status IN ('proposed','pending') AND contact_requested) THEN RETURN jsonb_build_object('ok', true); END IF;
         UPDATE deliveries SET contact_requested = TRUE, updated_at = now() WHERE job_id = j.id AND status IN ('proposed','pending');
         PERFORM wp_notify('entrega_contactar', j.id, 'O cliente pede para ser contactado · #' || j.reference || ' ' || c, 'Quer combinar a entrega por contacto direto.');
     ELSIF p_action = 'cancelar' THEN
-        SELECT * INTO d FROM deliveries WHERE job_id = j.id AND status = 'confirmed' ORDER BY id DESC LIMIT 1 FOR UPDATE;
-        IF FOUND AND wp_period_start(d.day, d.period) - now() < interval '24 hours' THEN
-            RAISE EXCEPTION 'Já só é possível cancelar a entrega até 24 h antes. Fala connosco, por favor.'; END IF;
-        PERFORM wp_drop_deliveries(j.id);
-        PERFORM wp_notify('entrega_cancelada', j.id, 'Entrega cancelada pelo cliente · #' || j.reference || ' ' || c, 'O cliente cancelou a entrega.');
+        RAISE EXCEPTION 'Para cancelar ou alterar a entrega, fala connosco, por favor.';
     ELSE RAISE EXCEPTION 'Ação inválida.'; END IF;
     RETURN jsonb_build_object('ok', true);
 END $$;

@@ -36,6 +36,20 @@ async function pubStart(page) {
 /* As mensagens gerais da app são formais; para o cliente tratamos por tu. */
 const tuMsg = (m) => String(m).replace("Tente outra vez daqui a pouco.", "Tenta outra vez daqui a pouco.").replace("Recarregue a página e volte a entrar.", "Recarrega a página e tenta outra vez.");
 
+/* Janela «tem a certeza?» para decisões que o cliente não pode desfazer. Devolve true/false. */
+function confirmPub(title, text, yes = "Sim, confirmar") {
+  return new Promise((resolve) => {
+    const dlg = h("dialog", { class: "cf" });
+    let res = false;
+    const done = (v) => { res = v; dlg.close(); };
+    dlg.append(h("h2", {}, title), text ? h("p", {}, text) : null,
+      h("div", { class: "act" }, h("button", { type: "button", class: "go ghost", onclick: () => done(false) }, "Voltar"), h("button", { type: "button", class: "go", autofocus: true, onclick: () => done(true) }, yes)));
+    dlg.addEventListener("close", () => { dlg.remove(); resolve(res); });
+    dlg.addEventListener("click", (e) => { if (e.target === dlg) done(false); });
+    document.body.append(dlg); dlg.showModal();
+  });
+}
+
 /* ---------- pedido ---------- */
 async function pedidoPage(t) {
   const info = await rpc("wp_public_request", { p_token: t });
@@ -146,20 +160,19 @@ async function orcamentoPage(t) {
   const tt = totalsOf(q.lines);
   const err = h("div", { class: "err", hidden: true });
   const showErr = (m) => { err.textContent = m; err.hidden = false; };
-  const due = h("input", { type: "date", value: q.due_date || "" });
   const send = async (action, ok) => {
     err.hidden = true;
-    try { await rpc("wp_public_answer", { p_token: t, p_action: action, p_due: action === "aprovar" && due.value ? due.value : null }); ok(); }
+    try { await rpc("wp_public_answer", { p_token: t, p_action: action, p_due: null }); ok(); }
     catch (e) { showErr(tuMsg(friendly(e))); }
   };
   const expired = q.expired;
   const actions = expired
     ? h("div", {}, h("div", { class: "warn" }, `Este orçamento expirou a ${fmtDateFull(q.valid_until)}.`),
         q.update_requested ? h("p", { class: "lead", style: { marginTop: "12px" } }, "Já pedimos a atualização. Entramos em contacto em breve.")
-          : h("button", { type: "button", class: "go", onclick: () => send("atualizar", () => pubMsg("Pedido enviado", "Vamos atualizar o orçamento e voltamos a falar contigo."))}, "Pedir atualização do orçamento"))
+          : h("button", { type: "button", class: "go", onclick: async () => { if (await confirmPub("Pedir atualização do orçamento?", "Vamos rever os preços e voltamos a falar contigo.", "Sim, pedir")) send("atualizar", () => pubMsg("Pedido enviado", "Vamos atualizar o orçamento e voltamos a falar contigo.")); } }, "Pedir atualização do orçamento"))
     : h("div", { class: "act" },
-        h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Recusar este orçamento?")) send("recusar", () => pubMsg("Orçamento recusado", "Obrigado pela resposta. Se mudares de ideias, fala connosco.")); } }, "Recusar"),
-        h("button", { type: "button", class: "go", onclick: () => send("aprovar", () => pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do teu trabalho.`)) }, "Aprovar orçamento"));
+        h("button", { type: "button", class: "go ghost", onclick: async () => { if (await confirmPub("Recusar este orçamento?", "Não vamos avançar com este trabalho. Se mudares de ideias, fala connosco.", "Sim, recusar")) send("recusar", () => pubMsg("Orçamento recusado", "Obrigado pela resposta. Se mudares de ideias, fala connosco.")); } }, "Recusar"),
+        h("button", { type: "button", class: "go", onclick: async () => { if (await confirmPub("Aprovar este orçamento?", `Ao aprovar, damos início ao teu trabalho pelo valor de ${eur(tt.gross_cents)}. Esta decisão não se desfaz aqui.`, "Sim, aprovar")) send("aprovar", () => pubMsg("Orçamento aprovado", `Obrigado! O orçamento #${q.reference} está aprovado e já estamos a tratar do teu trabalho.`)); } }, "Aprovar orçamento"));
   pubShell("Orçamento #" + q.reference, `Orçamento #${q.reference}`,
     h("h1", {}, `Orçamento #${q.reference}`), h("p", { class: "lead" }, `${q.client_name} · válido até ${fmtDateFull(q.valid_until)} (${QUOTE_VALID_DAYS} dias úteis)`),
     h("div", { class: "sec" }, h("table", { class: "q" }, h("tbody", {}, q.lines.map((l) => h("tr", {},
@@ -167,7 +180,8 @@ async function orcamentoPage(t) {
       h("td", { class: "r" }, eur(lineNet(Number(l.quantity), l.unit_price_cents))))))),
       Number(tt.vat_cents) ? h("div", { class: "tot" }, h("span", {}, "IVA"), h("b", {}, eur(tt.vat_cents))) : null,
       h("div", { class: "tot big" }, h("span", {}, "Total"), h("b", {}, eur(tt.gross_cents)))),
-    expired ? null : h("div", { class: "sec" }, h("h2", {}, "Prazo de entrega"), h("p", { class: "h" }, q.due_date ? `Previsto: ${fmtDateFull(q.due_date)}. Se preferires outra data, escolhe-a aqui (confirmamos contigo).` : "Se tiveres uma data preferida, escolhe-a aqui."), h("label", { class: "f" }, due)),
+    // a data pretendida já foi indicada no pedido: aqui só se mostra o prazo previsto (sem pedir outra vez)
+    expired || !q.due_date ? null : h("p", { class: "lead", style: { margin: "0 0 14px" } }, `Entrega prevista: ${fmtDateFull(q.due_date)}.`),
     actions, err, h("p", { class: "note" }, "whiteprints · Silves · info@whiteprints.pt"));
   // tempo de leitura: conta só enquanto a página está visível
   let secs = 0;
@@ -196,20 +210,16 @@ async function entregaPage(t, picking = false) {
   const box = (tag, line, extra) => h("div", { class: "sec" }, h("span", { class: "pill" }, tag), h("h2", { style: { marginTop: "10px" } }, line), extra || null);
   const parts = [h("h1", {}, `O teu pedido #${q.reference} está pronto`)];
   const cur = q.current, prop = q.proposal, pend = q.pending;
-  if (cur) {
-    parts.push(box("Entrega confirmada", `${dayText(cur.day)} · ${periodText(cur.period)}`,
-      cur.can_change
-        ? h("div", { class: "act", style: { marginTop: "10px" } },
-            h("button", { type: "button", class: "go ghost", onclick: () => { if (confirm("Cancelar esta entrega?")) answer("cancelar", "A entrega foi cancelada. Podes voltar a escolher uma data neste mesmo link quando quiseres."); } }, "Cancelar entrega"),
-            h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Reagendar"))
-        : h("p", { class: "h", style: { marginTop: "8px" } }, "Faltam menos de 24 h: para alterar, fala connosco por favor.")));
-  }
-  if (pend) parts.push(box("A aguardar confirmação", `${dayText(pend.day)} · ${periodText(pend.period)}`, h("p", { class: "h", style: { marginTop: "8px" } }, "Recebemos o teu pedido e confirmamos por email assim que possível.")));
+  // O cliente só vê a entrega confirmada (sem botões): cancelar/reagendar faz-se falando connosco.
+  if (cur && !prop && !pend) parts.push(box("Entrega confirmada", `${dayText(cur.day)} · ${periodText(cur.period)}`, h("p", { class: "h", style: { marginTop: "8px" } }, "Para alterar a data, fala connosco, por favor.")));
+  // Havendo uma data nova em jogo, a anterior já não vale: só se refere como «data anterior», nunca como confirmada.
+  const prevLine = cur ? h("p", { class: "h", style: { marginTop: "8px" } }, `Data anterior (a substituir): ${dayText(cur.day)} · ${periodText(cur.period)}`) : null;
+  if (pend) parts.push(box("A aguardar confirmação", `${dayText(pend.day)} · ${periodText(pend.period)}`, h("div", {}, prevLine, h("p", { class: "h", style: { marginTop: "8px" } }, "Recebemos o teu pedido e confirmamos por email assim que possível."))));
   if (prop && !pend && !picking) {
-    parts.push(box("Propomos", `${dayText(prop.day)} · ${periodText(prop.period)}`, h("div", {},
-      h("button", { type: "button", class: "go", onclick: () => answer("confirmar") }, "Confirmar esta data"),
+    parts.push(box("Propomos", `${dayText(prop.day)} · ${periodText(prop.period)}`, h("div", {}, prevLine,
+      h("button", { type: "button", class: "go", onclick: async () => { if (await confirmPub("Confirmar esta data?", `${dayText(prop.day)} · ${periodText(prop.period)}. Depois de confirmada, só se altera falando connosco.`, "Sim, confirmar")) answer("confirmar"); } }, "Confirmar esta data"),
       h("button", { type: "button", class: "go ghost", onclick: () => entregaPage(t, true) }, "Proponho outra data"),
-      h("button", { type: "button", class: "go ghost", onclick: () => answer("contactar", "Perfeito, entramos em contacto contigo em breve.") }, "Prefiro ser contactado"))));
+      h("button", { type: "button", class: "go ghost", onclick: async () => { if (await confirmPub("Preferes ser contactado?", "Deixamos esta proposta de lado e entramos em contacto contigo para combinar a entrega.", "Sim, contactem-me")) answer("contactar", "Perfeito, entramos em contacto contigo em breve."); } }, "Prefiro ser contactado"))));
   }
   const showPicker = picking || (!cur && !pend && !prop);
   if (showPicker) {
@@ -224,7 +234,9 @@ async function entregaPage(t, picking = false) {
       if (shown < q.slots.length) host.append(h("button", { type: "button", class: "more", onclick: () => { shown += 8; draw(); } }, "Ver mais dias ▾"));
     };
     go.addEventListener("click", async () => {
-      if (!sel) return; err.hidden = true; go.disabled = true;
+      if (!sel) return; err.hidden = true;
+      if (!(await confirmPub("Pedir esta entrega?", `${dayText(sel.day)} · ${periodText(sel.period)}. Confirmamos contigo por email assim que possível.`, "Sim, pedir entrega"))) return;
+      go.disabled = true;
       try { await rpc("wp_public_delivery_book", { p_token: t, p_day: sel.day, p_period: sel.period }); await entregaPage(t); }
       catch (e) { showErr(tuMsg(friendly(e))); go.disabled = false; }
     });

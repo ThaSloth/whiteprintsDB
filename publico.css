@@ -69,3 +69,10 @@ h1{font:italic 300 30px/1.15 Newsreader,Georgia,serif;color:var(--ink)}
 table.q td{border-top-color:var(--line)}
 .pill{background:transparent;border:1px solid var(--bd);border-radius:99px;font-family:"Martian Mono",monospace;font-size:11px;color:#d9cfba}
 .slot:disabled{color:#55534d;background:transparent}
+
+dialog.cf{background:#111;color:var(--ink);border:1px solid #3a3a37;border-radius:6px;padding:26px 28px;width:min(440px,calc(100vw - 24px));box-shadow:0 40px 90px #000c}
+dialog.cf::backdrop{background:rgba(0,0,0,.72)}
+dialog.cf h2{font:italic 300 24px/1.2 Newsreader,Georgia,serif;margin:0 0 10px}
+dialog.cf p{color:var(--mut);margin:0 0 20px;line-height:1.5}
+dialog.cf .act{display:flex;gap:10px;justify-content:flex-end}
+dialog.cf .act .go{width:auto;padding:10px 22px}

@@ -169,12 +169,21 @@ function linesEditor({ catalog, lines, readOnly, defaultCat }) {
 }
 
 /* ---------- ficheiros (no armazenamento privado do Supabase) ---------- */
+/* Abrir um ficheiro guardado: «download» descarrega; senão mostra uma pré-visualização grande dentro da app
+   (imagem ou PDF) com atalhos para abrir noutro separador ou descarregar. */
 async function openStored(path, name, download) {
-  const win = download ? null : window.open("", "_blank");   // aberto já, para o browser não bloquear
-  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, 120, download ? { download: name } : undefined);
-  if (error || !data) { if (win) win.close(); throw new Error(friendly(error || "Ficheiro não encontrado.")); }
-  if (win) win.location = data.signedUrl;
-  else { const a = h("a", { href: data.signedUrl, download: name }); document.body.append(a); a.click(); a.remove(); }
+  const { data, error } = await sb.storage.from(BUCKET).createSignedUrl(path, download ? 120 : 900, download ? { download: name } : undefined);
+  if (error || !data) throw new Error(friendly(error || "Ficheiro não encontrado."));
+  if (download) { const a = h("a", { href: data.signedUrl, download: name }); document.body.append(a); a.click(); a.remove(); return; }
+  const url = data.signedUrl, ext = (String(name).split(".").pop() || "").toLowerCase();
+  const isImg = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "heic"].includes(ext), isPdf = ext === "pdf";
+  openModal({ title: name, wide: true, body: (close) => h("div", { class: "preview modal-body" }, h("div", {},
+    isImg ? h("div", { class: "pv-img" }, h("img", { src: url, alt: name }))
+      : isPdf ? h("iframe", { class: "pv-pdf", src: url, title: name })
+        : h("p", { class: "muted", style: { padding: "24px 0" } }, "Este tipo de ficheiro não tem pré-visualização. Abra-o noutro separador ou descarregue-o.")),
+    h("div", { class: "modal-foot" }, h("div", { class: "spacer" }),
+      h("a", { class: "btn", href: url, target: "_blank", rel: "noopener" }, "Abrir noutro separador"),
+      btn("Descarregar", () => run(() => openStored(path, name, true))), btn("Fechar", () => close(null), "primary")) ) });
 }
 
 async function uploadFiles(fileList, { client, jobs, jobId, kind, approved, existing }) {
@@ -489,26 +498,28 @@ async function showJob({ jobId, clientId }) {
         const sendReq = async () => { const t = job.public_token; await sendDialog({ title: "Enviar pedido ao cliente", text: requestMessage(publicUrl("pedido", t), client.name), subject: "O teu pedido — whiteprints", email: client.email, phone: client.phone }); };
         if (job.status === "Pedido recebido") {
           if (!job.request) {
-            rows.push(h("div", { class: "grow" }, h("b", {}, "À espera do cliente"), h("div", { class: "muted" }, job.link_opened_at ? `O cliente abriu o link a ${fmtDateFull(isoOfTimestamp(job.link_opened_at))} mas ainda não enviou o pedido.` : "O cliente ainda não abriu o link.")),
-              job.public_token ? [btn("Copiar link", () => copyLink("pedido")), btn("Enviar…", sendReq)] : null);
+            rows.push(h("div", { class: "req-line" }, h("div", { class: "grow" }, h("b", {}, "À espera do cliente"), h("div", { class: "muted" }, job.link_opened_at ? `O cliente abriu o link a ${fmtDateFull(isoOfTimestamp(job.link_opened_at))} mas ainda não enviou o pedido.` : "O cliente ainda não abriu o link.")),
+              job.public_token ? [btn("Copiar link", () => copyLink("pedido")), btn("Enviar…", sendReq)] : null));
           } else {
             const r = job.request, cats = (r.cats || []).map((c) => [c.label, c.qty ? `${c.qty} un` : null, c.format, c.size].filter(Boolean).join(" · "));
             rows.push(h("div", { class: "grow" }, h("b", {}, "Pedido preenchido pelo cliente"),
               h("div", {}, cats.join("  |  ") || "—"),
               r.details ? h("div", { class: "muted" }, r.details) : null,
               h("div", { class: "muted" }, [r.name, r.email, r.phone, r.whatsapp ? "WhatsApp" : null, r.due_date ? `prazo pretendido ${fmtDateFull(r.due_date)}` : null, r.art === "design" ? "precisa de design" : "tem arte final", (r.files || []).length ? `${r.files.length} ficheiro(s)` : null].filter(Boolean).join(" · "))),
+              (r.files || []).length ? h("div", { class: "req-files" }, h("span", { class: "lab" }, "Ficheiros do cliente"),
+                (r.files || []).map((f) => h("button", { type: "button", class: "inv-name", title: "Ver em grande", onclick: () => run(() => openStored(f.path, f.name, false)) }, `📎 ${f.name}`))) : null,
               btn("Aplicar e passar a «Em orçamento»", async () => {
                 if ((await run(() => API.applyRequest(job.id))).ok) { toast("Pedido aplicado: acrescente os preços."); openNext = job.id; closeJob(job.id); }
               }, "primary"));
           }
         } else if (job.public_token && ["Em orçamento"].includes(job.status)) {
           const total = (() => { try { return totalsOf(editor.getLines()).gross_cents; } catch { return null; } })();
-          rows.push(h("div", { class: "grow" }, h("b", {}, "Orçamento por link"),
+          rows.push(h("div", { class: "req-line" }, h("div", { class: "grow" }, h("b", {}, "Orçamento por link"),
             h("div", { class: "muted" }, [job.quote_opened_at ? `Aberto pelo cliente a ${fmtDateFull(isoOfTimestamp(job.quote_opened_at))}` : "Ainda não aberto pelo cliente",
               job.quote_read_seconds ? `leu durante ${fmtDuration(job.quote_read_seconds)}` : null].filter(Boolean).join(" · "))),
             btn("Copiar link", () => copyLink("orcamento")),
             btn("Enviar orçamento…", () => sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage(job, publicUrl("orcamento", job.public_token), total ?? 0),
-              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone }), "primary"));
+              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone }), "primary")));
           if (job.quote_update_requested) rows.push(h("div", { class: "grow warn" }, h("b", {}, "O cliente pediu a atualização do orçamento."), h("div", { class: "muted" }, "Reveja os preços e renove a validade.")),
             btn("Renovar validade (hoje)", async () => { if ((await run(() => API.renewQuote(job.id))).ok) { toast("Validade renovada."); await reload(); } }));
         } else if (job.public_token && job.quote_answer) {
