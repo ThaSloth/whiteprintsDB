@@ -222,7 +222,7 @@ function h(tag, props, ...kids) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === "class") el.className = v;
-    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "style" && typeof v === "object") Object.entries(v).forEach(([n, x]) => (n.startsWith("--") ? el.style.setProperty(n, x) : (el.style[n] = x)));
     else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2), v);
     else if (k === "value") value = v;
     else if (k in el && !k.includes("-")) el[k] = v;
@@ -244,9 +244,14 @@ const debounce = (fn, ms = 200) => { let t; return (...a) => { clearTimeout(t); 
 function btn(text, onclick, variant, attrs) {
   return h("button", { type: "button", class: "btn" + (variant ? " " + variant : ""), onclick, ...(attrs || {}) }, text);
 }
+const STATUS_DOTS = {
+  "Pedido recebido": "#d9cfba", "Em orçamento": "#8a877f", Adjudicado: "#d9cfba", "Em criação": "#d9cfba", "Em prova": "#d9cfba", "Em produção": "#d9cfba",
+  Completo: "#7fb59a", Entregue: "#5d5b55", Cancelado: "#d08a78", "Stand-by": "#8d86c4",
+  reuniao: "#7a9bd0", instalacao: "#d9b36a", visita: "#7fb59a", entrega: "#d9cfba", bloqueio: "#d08a78",
+  lead: "#8a877f", ativo: "#7fb59a", recorrente: "#7a9bd0", inativo: "#5d5b55", "por fazer": "#8a877f", "em curso": "#d9cfba", feito: "#7fb59a",
+};
 function pill(status, text) {
-  const [bg, fg] = STATUS_COLORS[status] || ["#efede7", "#5b5851"];
-  return h("span", { class: "pill", style: { background: bg, color: fg } }, text || label(status));
+  return h("span", { class: "pill", style: { "--dot": STATUS_DOTS[status] || "#8a877f" } }, text || label(status));
 }
 function jobPill(j) { return j.on_hold ? pill("Stand-by") : pill(j.status); }
 function priorityCell(p) {
@@ -261,7 +266,29 @@ function dueCell(iso, deliveredOn, done) {
 const moneyCell = (c) => ({ t: eur(c), r: true });
 function emptyNote(text) { return h("p", { class: "empty" }, text); }
 function sectionLabel(text) { return h("h3", { class: "section" }, text); }
-function pageHeader(title, ...actions) { return h("div", { class: "page-head" }, h("h1", {}, title), h("div", { class: "spacer" }), actions); }
+const PAGE_NUM = { Hoje: 1, "Agenda e Tarefas": 2, Clientes: 3, Trabalhos: 4, Ficheiros: 5, "Catálogo": 6, Calculadora: 7, "Relatório": 8 };
+function pageHeader(title, ...actions) {
+  const n = PAGE_NUM[title];
+  return h("div", { class: "page-head" }, h("div", {}, n ? h("div", { class: "sec-label" }, h("b", {}, pad2(n)), title) : null, h("h1", {}, title)), h("div", { class: "spacer" }), actions);
+}
+/* Menu «⋯»: botão redondo que abre uma lista pequena (itens: [texto, função, perigo?]; null = linha). */
+function moreMenu(items, { title = "Mais opções", text = null } = {}) {
+  const b = h("button", { type: "button", class: "btn" + (text ? "" : " more-btn"), title, "aria-label": title, "aria-haspopup": "true" }, text || "⋯");
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const old = document.querySelector(".menu"); if (old) { old.remove(); if (old.__for === b) return; }
+    const m = h("div", { class: "menu" }, items.filter((x) => x !== undefined).map((it) => it === null ? h("hr") : h("button", { type: "button", class: it[2] ? "d" : "", onclick: () => { m.remove(); it[1](); } }, it[0])));
+    m.__for = b;
+    const host = b.closest("dialog") || document.body;
+    host.append(m);
+    const r = b.getBoundingClientRect(), hr = host.getBoundingClientRect ? { l: 0, t: 0 } : { l: 0, t: 0 };
+    void hr;
+    m.style.position = "fixed"; m.style.top = r.bottom + 6 + "px"; m.style.left = Math.max(8, Math.min(window.innerWidth - m.offsetWidth - 8, r.right - m.offsetWidth)) + "px";
+    const off = (ev) => { if (!m.contains(ev.target)) { m.remove(); document.removeEventListener("click", off, true); } };
+    setTimeout(() => document.addEventListener("click", off, true), 0);
+  });
+  return b;
+}
 function card(...kids) { return h("div", { class: "card" }, kids); }
 
 /* Tabela. rows: [{cells:[…], onClick, key}] ; célula = texto | Node | {t, b, r, c}  */

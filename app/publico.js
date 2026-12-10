@@ -18,7 +18,7 @@ const PUB_CATS = [
 const pubToken = () => new URLSearchParams(location.search).get("t") || "";
 function pubShell(title, tag, ...kids) {
   const app = document.getElementById("app");
-  clear(app).append(h("div", { class: "top" }, h("img", { src: "assets/logo.svg", alt: "whiteprints" }), h("span", {}, tag || "")), h("main", {}, kids));
+  clear(app).append(h("div", { class: "top" }, h("img", { src: "assets/logo-white.svg", alt: "whiteprints" }), h("span", {}, tag || "")), h("main", {}, kids));
   document.title = title;
 }
 const pubMsg = (title, text) => pubShell("whiteprints", "", h("div", { class: "done" }, h("h1", {}, title), h("p", { class: "lead" }, text)));

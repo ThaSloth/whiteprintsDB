@@ -398,17 +398,17 @@ async function pageCalc(root) {
 
   const body = h("div");
   const actions = cxState.tab === "print"
-    ? [btn("Editar custos e margem", async () => { if (await cxEditSettings(S, cxState.profile, rolls)) refresh(); }), btn("Gerir rolos", async () => { await manageRolls(); refresh(); })]
+    ? [["Editar custos e margem", async () => { if (await cxEditSettings(S, cxState.profile, rolls)) refresh(); }], ["Gerir rolos", async () => { await manageRolls(); refresh(); }]]
     : cxState.tab === "cards"
-    ? [btn("Editar preços", async () => { if (await cxEditCards(S)) refresh(); })]
+    ? [["Editar preços", async () => { if (await cxEditCards(S)) refresh(); }]]
     : cxState.tab === "flyers"
-    ? [btn("Editar preços", async () => { const k = cxState.fsize === "a5" ? "flyer_a5" : "flyer_a6"; if (await cxEditCards(S, k, `flyers ${cxState.fsize === "a5" ? "A5" : "A6"}`)) refresh(); })]
+    ? [["Editar preços", async () => { const k = cxState.fsize === "a5" ? "flyer_a5" : "flyer_a6"; if (await cxEditCards(S, k, `flyers ${cxState.fsize === "a5" ? "A5" : "A6"}`)) refresh(); }]]
     : cxState.tab === "sheets"
-    ? [btn("Editar preços", async () => { if (await cxEditSheets(S)) refresh(); })]
+    ? [["Editar preços", async () => { if (await cxEditSheets(S)) refresh(); }]]
     : cxState.tab === "labour"
-    ? [btn("Editar valor por hora", async () => { if (await cxEditLabour(S)) { cxState.lrate = null; refresh(); } })]
-    : [btn("Editar custos e margem", async () => { if (await cxEditSettings(S, "vinyl", rolls)) refresh(); }), btn("Gerir vinis", async () => { await manageVinyls(); refresh(); }), btn("Gerir fitas", async () => { await manageTapes(); refresh(); })];
-  root.append(pageHeader("Calculadora", ...actions), tabs, body);
+    ? [["Editar valor por hora", async () => { if (await cxEditLabour(S)) { cxState.lrate = null; refresh(); } }]]
+    : [["Editar custos e margem", async () => { if (await cxEditSettings(S, "vinyl", rolls)) refresh(); }], ["Gerir vinis", async () => { await manageVinyls(); refresh(); }], ["Gerir fitas", async () => { await manageTapes(); refresh(); }]];
+  root.append(pageHeader("Calculadora", moreMenu(actions, { title: "Definições da calculadora", text: "Definições" })), tabs, body);
   if (cxState.tab === "print") cxPrintTab(body, S, rolls); else if (cxState.tab === "cards") cxCardsTab(body, S); else if (cxState.tab === "flyers") cxFlyersTab(body, S); else if (cxState.tab === "sheets") cxSheetsTab(body, S); else if (cxState.tab === "labour") cxLabourTab(body, S); else cxVinylTab(body, S, vinyls, tapes);
 }
 

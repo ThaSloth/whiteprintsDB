@@ -232,11 +232,10 @@ async function pageAgenda(root) {
       : emptyNote("Nada agendado neste período. Use «+ Novo evento» para marcar uma reunião, visita ou instalação.");
   }
   root.append(pageHeader("Agenda e Tarefas",
-    btn("Bloquear entregas", () => blockDialog()),
-    btn("+ Nova tarefa", async () => { if (await editTask(null)) refresh(); }),
+    moreMenu([["Bloquear entregas…", () => blockDialog()]]),
     btn("+ Novo evento", () => newOn(today >= r.from && today <= r.to ? today : f.date), "primary")),
     h("div", { class: "ag-split" },
-      h("div", { class: "ag-cal" }, bar, legend, view),
+      h("div", { class: "ag-cal" }, bar, view),
       await tasksPanel()));
 }
 
@@ -265,7 +264,7 @@ async function tasksPanel() {
     h("div", { class: "filters" },
       selectBox([["As minhas", "me"], ["De toda a gente", "all"], ...S.users.map((u) => [`De ${u.name}`, String(u.id)])], t.who, (v) => { t.who = v; load(); }),
       h("label", { class: "check" }, h("input", { type: "checkbox", checked: t.done, onchange: (e) => { t.done = e.target.checked; load(); } }), "Mostrar feitas"),
-      searchBox("Pesquisar tarefas…", t.q, (v) => { t.q = v; load(); })), list);
+      ), list);
   await load();
   return box;
 }

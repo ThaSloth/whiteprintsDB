@@ -425,9 +425,10 @@ async function showJob({ jobId, clientId }) {
       const reqBar = h("div", { class: "req-bar", hidden: true });
       const delBar = h("div", { class: "del-bar", hidden: true });
       const holdBar = h("div", { class: "hold-bar", hidden: true });
+      const stepsBar = h("div", { class: "steps" });
       const tabsBar = h("div", { class: "tabs" });
       const tabBody = h("div", { class: "tab-body" });
-      let tab = "itens", filesP = null;
+      let tab = "notas", filesP = null;
 
       function renderHead() {
         clear(head); clear(origin);
@@ -435,13 +436,20 @@ async function showJob({ jobId, clientId }) {
         const order = jobOrder(job), i = order.indexOf(job.status);
         const ns = nextStatuses(job);
         const live = !job.on_hold;
-        head.append(h("h2", { class: "serif" }, `${orderNo(job.reference)} · ${job.client_name}`), jobPill(job), h("div", { class: "spacer" }),
-          live && !["Completo", "Entregue", "Cancelado"].includes(job.status) ? btn("⏸ Stand-by", () => setHold(true), "sm", { title: "Pôr o trabalho em pausa (não é apagado)" }) : null,
-          live && ns.cancel ? btn("Cancelar trabalho", cancelJob, "sm", { title: "Marca o trabalho como cancelado (fica guardado)" }) : null,
+        const menu = [];
+        if (live && !["Completo", "Entregue", "Cancelado"].includes(job.status)) menu.push(["Pôr em stand-by", () => setHold(true)]);
+        if (live && ns.skip) menu.push([`Saltar para ${ns.skip}`, () => move(ns.skip)]);
+        if (live && ns.cancel) menu.push(["Cancelar trabalho", cancelJob, true]);
+        if (menu.length) menu.push(null);
+        menu.push(["Repetir trabalho…", doRepeat], ["Imprimir orçamento", doPrint], null, ["Apagar trabalho…", doDelete, true]);
+        head.append(h("h2", { class: "serif" }, `${orderNo(job.reference)} · ${job.client_name}`), h("div", { class: "spacer" }),
           live && ns.reopen ? btn("Reabrir em «Em orçamento»", () => setStatus("Em orçamento"), "primary") : null,
           live && ns.back ? btn(`← ${ns.back}`, () => move(ns.back)) : null,
-          live && ns.skip ? btn(`Saltar para ${ns.skip}`, () => move(ns.skip), "sm", { title: "Passa à frente sem «Em prova»" }) : null,
-          live && ns.next ? btn(`${ns.next} →`, () => move(ns.next), "primary") : null);
+          live && ns.next ? btn(`${ns.next} →`, () => move(ns.next), "primary") : null,
+          moreMenu(menu));
+        clear(stepsBar);
+        order.forEach((st, k) => stepsBar.append(h("span", { class: job.on_hold ? "" : st === job.status ? "cur" : k < i ? "done" : "" }, st)));
+        if (job.on_hold) stepsBar.append(h("span", { class: "cur" }, "Stand-by"));
         clear(holdBar); holdBar.hidden = !job.on_hold;
         if (job.on_hold) holdBar.append(h("div", { class: "grow" }, h("b", {}, "Em stand-by"), ` desde ${job.hold_since ? fmtDateFull(job.hold_since) : "—"} · estava em «${job.status}»`,
           h("div", { class: "muted" }, "Não aparece em Atrasado, Por cobrar nem na lista principal.")), btn("▶ Retomar", () => setHold(false)));
@@ -565,10 +573,11 @@ async function showJob({ jobId, clientId }) {
       function renderTabs() {
         clear(tabsBar); clear(tabBody);
         const open = job ? (job.tasks || []).filter((t) => t.status !== "feito").length : 0;
-        const defs = job ? [["itens", "Itens"], ["ficheiros", "Ficheiros"], ["tarefas", `Tarefas (${open})`], ["agenda", `Agenda (${(job.events || []).length})`]] : [["itens", "Itens"], ["x", "Ficheiros e tarefas"]];
+        const evs = job ? (job.events || []).length : 0;
+        const defs = job ? [["notas", "Notas"], ["ficheiros", "Ficheiros"], ["tarefas", open ? `Tarefas · ${open}` : "Tarefas"], ...(evs ? [["agenda", `Agenda · ${evs}`]] : [])] : [["notas", "Notas"], ["x", "Ficheiros e tarefas"]];
         defs.forEach(([k, t]) => tabsBar.append(h("button", { type: "button", class: "tab" + (tab === k ? " on" : ""), disabled: k === "x",
           onclick: () => { tab = k; renderTabs(); } }, t)));
-        if (tab === "itens") tabBody.append(editor.el);
+        if (tab === "notas") tabBody.append(F.notes);
         else if (tab === "agenda") tabBody.append(h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo evento", async () => { if (await editEvent(null, { job_id: job.id, client_id: job.client_id })) reload(); }, "primary")), eventsTable(job.events || [], reload)));
         else if (tab === "ficheiros") { filesP = filesPanel({ client: { id: job.client_id, name: job.client_name }, jobId: job.id }); tabBody.append(filesP.el); }
         else tabBody.append(tasksView());
@@ -600,6 +609,17 @@ async function showJob({ jobId, clientId }) {
         else await reload();                 // trabalho existente: a janela fica aberta
       }
 
+      async function doRepeat() { const id = await repeatJobDialog(job); if (id) { openNext = id; closeJob(id); } }
+      async function doPrint() {
+        const items = (() => { try { return editor.getLines(); } catch (e) { problem(e.message); return null; } })();
+        if (!items) return;
+        if (!items.length) return problem("Acrescente pelo menos uma linha para imprimir o orçamento.");
+        await printQuote({ ...job, items });
+      }
+      async function doDelete() {
+        const msg = `Apagar o trabalho ${orderNo(job.reference)} (${job.client_name})? Apaga também os itens e as tarefas do trabalho. Os ficheiros ficam na ficha do cliente.`;
+        if (await confirmDialog("Apagar trabalho", msg, { yes: "Apagar", danger: true }) && (await run(() => API.deleteJob(job.id))).ok) closeJob(null);
+      }
       const grid = h("div", { class: "job-grid" },
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Cliente *"), F.client),
@@ -608,22 +628,9 @@ async function showJob({ jobId, clientId }) {
         h("div", { class: "form-grid" },
           h("label", { class: "field" }, h("span", { class: "lab" }, "Pagamento"), F.pay, F.paidAmt, payNote)));
       renderHead(); renderTabs();
-      return h("div", { class: "modal-body" }, head, origin, holdBar, banner, reqBar, delBar, grid,
-        h("label", { class: "field block" }, h("span", { class: "lab" }, "Notas"), F.notes),
+      return h("div", { class: "modal-body" }, head, stepsBar, origin, holdBar, banner, reqBar, delBar, grid, editor.el,
         tabsBar, tabBody, err,
-        h("div", { class: "modal-foot" },
-          job ? btn("Repetir trabalho", async () => { const id = await repeatJobDialog(job); if (id) { openNext = id; close(id); } }) : null,
-          job ? btn("Imprimir orçamento", async () => {
-            const items = (() => { try { return editor.getLines(); } catch (e) { problem(e.message); return null; } })();
-            if (!items) return;
-            if (!items.length) return problem("Acrescente pelo menos uma linha para imprimir o orçamento.");
-            await printQuote({ ...job, items });
-          }, job.status === "Em orçamento" ? "primary" : "") : null,
-          job ? btn("Apagar", async () => {
-            const msg = `Apagar o trabalho ${orderNo(job.reference)} (${job.client_name})? Apaga também os itens e as tarefas do trabalho. Os ficheiros ficam na ficha do cliente.`;
-            if (await confirmDialog("Apagar trabalho", msg, { yes: "Apagar", danger: true }) && (await run(() => API.deleteJob(job.id))).ok) close(null);
-          }, "danger") : null,
-          h("div", { class: "spacer" }), btn("Fechar", () => close(openNext)), btn("Guardar", save, "primary")));
+        h("div", { class: "modal-foot" }, h("div", { class: "spacer" }), btn("Fechar", () => close(openNext)), btn("Guardar", save, "primary")));
     },
   }).then((r) => (typeof r === "number" ? r : null));
 }

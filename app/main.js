@@ -38,11 +38,12 @@ async function openBell() {
     if (typeof jobId === "number") openJob({ jobId });
   });
 }
-const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
+const NAV = [["hoje", "Hoje"], ["agenda", "Agenda e Tarefas"], ["clientes", "Clientes"], ["trabalhos", "Trabalhos"], ["ficheiros", "Ficheiros"], ["catalogo", "Catálogo"], ["calculadora", "Calculadora"], ["relatorio", "Relatório"]];
+const NAV_SHORT = { agenda: "Agenda", trabalhos: "Trab.", clientes: "Clientes" };
 const NAV_SEP_BEFORE = "relatorio";               // linha de separação: as estatísticas ficam por baixo de tudo o resto
 const storeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
 const storeSet = (k, v) => { try { localStorage.setItem(k, v); } catch { /* sem armazenamento */ } };
-const logoImg = (white) => h("img", { src: white ? "assets/logo-white.svg" : "assets/logo.svg", alt: "whiteprints", class: "logo" });
+const logoImg = (white) => h("img", { src: "assets/logo-white.svg", alt: "whiteprints", class: "logo" });
 
 /* ---------- configuração da ligação ---------- */
 function getConfig() {
@@ -127,7 +128,9 @@ let shellBuilt = false, lastRender = 0, renderToken = 0;
 function showApp() {
   clear(app);
   const nav = h("nav", { class: "side" }, h("div", { class: "top" }, h("a", { href: "#/hoje", class: "brand", "aria-label": "Início" }, logoImg(true)),
-    h("div", { class: "nav-links" }, NAV.flatMap(([k, t]) => [k === NAV_SEP_BEFORE ? h("hr", { class: "nav-sep" }) : null, h("a", { href: `#/${k}`, "data-k": k }, t)]))),
+    h("button", { type: "button", class: "gsearch", onclick: openSearch }, h("span", {}, "Pesquisar"), h("kbd", {}, "⌘K")),
+    h("div", { class: "nav-links" }, NAV.flatMap(([k, t], i) => [k === NAV_SEP_BEFORE ? h("hr", { class: "nav-sep" }) : null, h("a", { href: `#/${k}`, "data-k": k }, h("em", {}, pad2(i + 1)), h("span", { class: "l-long" }, t), h("span", { class: "l-short" }, NAV_SHORT[k] || t))]),
+      h("button", { type: "button", class: "more-nav", onclick: openMoreNav }, h("em", {}, "··"), "Mais"))),
     h("div", { class: "spacer" }),
     h("div", { class: "side-foot" },
       h("div", { class: "me" }, h("span", {}, "Sessão de "), h("b", {}, S.me.name)),
@@ -150,6 +153,14 @@ function showApp() {
   if (!location.hash || location.hash === "#") location.hash = "#/hoje"; else renderPage();
 }
 
+/* «Mais» no telemóvel: as páginas que não cabem na barra + as ações da sessão. */
+function openMoreNav() {
+  openModal({ title: "Menu", body: (close) => h("div", { class: "modal-body" },
+    h("div", { class: "more-list" }, NAV.map(([k, t], i) => h("a", { href: `#/${k}`, class: "more-link", onclick: () => close() }, h("em", {}, pad2(i + 1)), t))),
+    h("div", { class: "modal-foot" }, btn("Pesquisar", () => { close(); openSearch(); }), btn("Trocar de pessoa", () => { close(); pickMe(); }), btn("Cópia de segurança", () => { close(); exportBackup(); }), btn("Terminar sessão", () => { close(); logout(); }))) });
+}
+document.addEventListener("keydown", (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && S.me) { e.preventDefault(); openSearch(); } });
+
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/");
   return { page: parts[0] || "hoje", id: parts[1] ? Number(parts[1]) : null, arg: parts[1] || null };
@@ -168,6 +179,7 @@ window.renderPage = async function renderPage() {
     else if (page === "trabalhos") await pageJobs(fresh);
     else if (page === "agenda" || page === "tarefas") await pageAgenda(fresh);
     else if (page === "relatorio") await pageReport(fresh, arg);
+    else if (page === "ficheiros") await pageFiles(fresh);
     else if (page === "catalogo") await pageCatalog(fresh);
     else if (page === "calculadora") await pageCalc(fresh);
     else await pageToday(fresh);

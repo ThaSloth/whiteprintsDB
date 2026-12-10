@@ -25,21 +25,48 @@ function selectBox(options, value, onChange) {
 /* ---------- Hoje ---------- */
 async function pageToday(root) {
   const a = await API.home(S.me && S.me.id);
-  const hour = new Date().getHours();
-  const hello = hour < 6 ? "Boa noite" : hour < 12 ? "Bom dia" : hour < 20 ? "Boa tarde" : "Boa noite";
-  const jobRow = (j) => rowCard(`${orderNo(j.reference)} · ${j.client_name}`, null,
-    j.due_date, () => openJob({ jobId: j.id }), { status: j.status });
-  const taskRow = (t) => rowCard(t.title, [t.client_name, t.job_ref].filter(Boolean).join(" · "), t.due_date,
+  const today = todayISO();
+  const wd = (iso) => { const t = new Date(iso + "T12:00:00").toLocaleDateString("pt-PT", { weekday: "long" }).slice(0, 3); return `${t.charAt(0).toUpperCase()}${t.slice(1)} ${Number(iso.slice(8))}`; };
+  const niceDay = (iso) => { const d = new Date(iso + "T12:00:00"), w = d.toLocaleDateString("pt-PT", { weekday: "long" }).replace("-feira", ""); return `${w.charAt(0).toUpperCase()}${w.slice(1)}, ${d.getDate()} de ${d.toLocaleDateString("pt-PT", { month: "long" })}`; };
+  /* Lista única «Hoje e a seguir»: o que já devia estar feito vem primeiro; depois o que está marcado, por dia e hora. */
+  const items = [];
+  const seen = new Set();
+  const add = (key, o) => { if (seen.has(key)) return; seen.add(key); items.push(o); };
+  const jobItem = (j, tag) => ({ date: j.due_date || today, time: "", title: `${orderNo(j.reference)} · ${j.client_name}`, sub: j.notes ? String(j.notes).split("\n")[0].slice(0, 70) : "", tag, onClick: () => openJob({ jobId: j.id }) });
+  (a.overdue_jobs || []).forEach((j) => add("j" + j.id, { ...jobItem(j, "Atrasado"), late: true }));
+  (a.events || []).forEach((ev) => add("e" + ev.id, { date: ev.start_on < today ? today : ev.start_on, time: ev.start_time ? fmtTime(ev.start_time) : "", title: ev.title, pre: ev.start_time ? fmtTime(ev.start_time) : "", sub: eventSubtitle(ev), tag: label(ev.kind),
+    onClick: async () => { if (await editEvent(ev)) refresh(); } }));
+  (a.due_jobs || []).forEach((j) => add("j" + j.id, jobItem(j, "Prazo")));
+  (a.in_proof || []).forEach((j) => add("j" + j.id, jobItem(j, "Prova")));
+  items.sort((x, y) => (y.late === true) - (x.late === true) || x.date.localeCompare(y.date) || (x.time || "99").localeCompare(y.time || "99"));
+  const when = (it) => it.late ? `há ${Math.max(1, daysBetween(it.date, today))} d` : it.date === today ? (it.time || "hoje") : wd(it.date);
+  const itemRow = (it) => h("div", { class: "row-card", tabindex: 0, onclick: it.onClick, onkeydown: (e) => { if (e.key === "Enter" && e.target === e.currentTarget) it.onClick(); } },
+    h("span", { class: "when" + (it.late ? " late" : "") }, when(it)),
+    h("div", { class: "grow" }, h("b", {}, it.date !== today && it.pre ? `${it.pre} · ${it.title}` : it.title), it.sub ? h("div", { class: "muted" }, it.sub) : null),
+    h("span", { class: "tag" + (it.late ? " danger" : "") }, it.tag));
+  let all = false;
+  const listBox = h("section", { class: "box" }), listHost = h("div"), more = h("button", { type: "button", class: "linklike", style: { marginTop: "10px" }, onclick: () => { all = !all; draw(); } });
+  const draw = () => {
+    clear(listHost);
+    const shown = all ? items : items.slice(0, 10);
+    shown.forEach((it) => listHost.append(itemRow(it)));
+    if (!items.length) listHost.append(h("p", { class: "empty-note" }, "Nada marcado para hoje nem para os próximos dias."));
+    more.hidden = items.length <= 10; more.textContent = all ? "Ver menos" : `Ver todos (${items.length})`;
+  };
+  listBox.append(h("h3", {}, h("span", {}, "Hoje e a seguir"), h("span", {}, items.length ? String(items.length) : "")), listHost, more);
+  draw();
+
+  /* Por fazer: tarefas atrasadas, com prazo próximo e as minhas. */
+  const tasks = [], tseen = new Set();
+  [...(a.overdue_tasks || []), ...(a.due_tasks || []), ...(a.mine || [])].forEach((t) => { if (!tseen.has(t.id)) { tseen.add(t.id); tasks.push(t); } });
+  const taskRow = (t) => rowCard(t.title, [t.client_name, t.job_ref ? orderNo(t.job_ref) : null].filter(Boolean).join(" · "), t.due_date,
     async () => { if (await editTask(t)) refresh(); }, { taskId: t.id });
-  const kpis = h("div", { class: "kpis" }, JOB_STATUSES.filter((st) => st !== "Cancelado").map((st) => h("button", { type: "button", class: "card kpi", title: `Ver trabalhos «${st}»`,
-    onclick: () => { F.jobs.status = st; location.hash = "#/trabalhos"; } }, h("span", { class: "num serif" }, String((a.counts || {})[st] || 0)), h("span", { class: "muted" }, st))));
-  const shown = new Set([...a.overdue_tasks, ...a.due_tasks].map((t) => t.id));
-  const evRow = (ev) => rowCard(`${ev.start_time ? fmtTime(ev.start_time) + " · " : ""}${ev.title}`, eventSubtitle(ev), ev.start_on < todayISO() ? todayISO() : ev.start_on,
-    async () => { if (await editEvent(ev)) refresh(); }, { status: ev.kind });
-  const proofRow = (j) => rowCard(`${orderNo(j.reference)} · ${j.client_name}`, null, j.due_date, () => openJob({ jobId: j.id }));
+  const todoBox = h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por fazer"), h("span", {}, tasks.length ? String(tasks.length) : "")),
+    tasks.length ? tasks.slice(0, 6).map(taskRow) : h("p", { class: "empty-note" }, "Nada por fazer."));
+
+  /* Por cobrar agrupado por cliente; ao clicar abre um pop-up com os trabalhos desse cliente. */
   const unpaid = a.unpaid_jobs || [];
   const unpaidTotal = unpaid.reduce((t, j) => t + (payInfo(j) ? payInfo(j).missing || 0 : 0), 0);
-  // Por cobrar agrupado por cliente; ao clicar abre um pop-up com os trabalhos desse cliente.
   const byClient = new Map();
   for (const j of unpaid) {
     const pi = payInfo(j); if (!pi) continue;
@@ -64,85 +91,14 @@ async function pageToday(root) {
   } });
   const unpaidRows = groups.map((g) => h("div", { class: "row-card", tabindex: 0, "data-client": g.name, onclick: () => openUnpaid(g) },
     h("div", { class: "grow" }, h("b", {}, g.name), h("div", { class: "muted" }, `${g.jobs.length} trabalho${g.jobs.length === 1 ? "" : "s"}`)),
-    h("span", { class: g.late ? "danger b" : "warn b" }, g.late ? "Em atraso" : "Por cobrar"), h("b", {}, eur(g.total)), h("span", { class: "muted" }, "›")));
-  // Seis blocos equilibrados (2 colunas), cada um com 3 espaços fixos; «Ver todos» se houver mais.
-  const slot3 = (title, rows, count) => {
-    const box = h("section", { class: "hb" }), list = h("div", { class: "hb-rows" });
-    let all = false;
-    const draw = () => {
-      clear(list);
-      const shown = all ? rows : rows.slice(0, 3);
-      shown.forEach((r) => list.append(h("div", { class: "slot" }, r)));
-      for (let k = shown.length; k < 3; k++) list.append(h("div", { class: "slot empty" }, k === 0 ? "Nada a apontar" : ""));
-      more.hidden = rows.length <= 3; more.textContent = all ? "Ver menos" : `Ver todos (${rows.length})`;
-    };
-    const more = h("button", { type: "button", class: "hb-more", onclick: () => { all = !all; draw(); } });
-    box.append(h("div", { class: "hb-head" }, h("b", {}, title), h("span", { class: "cnt" + (rows.length ? "" : " l") }, String(count ?? rows.length))), list, more);
-    draw();
-    return box;
-  };
-  const blocks = [
-    ["Atrasado", [...a.overdue_jobs.map(jobRow), ...a.overdue_tasks.map(taskRow)]],
-    ["Agenda · 7 dias", (a.events || []).map(evRow)],
-    [`Por cobrar${unpaidTotal ? " · " + eur(unpaidTotal) : ""}`, unpaidRows],
-    ["A vencer · 7 dias", [...a.due_jobs.map(jobRow), ...a.due_tasks.map(taskRow)]],
-    ["Em prova", (a.in_proof || []).map(proofRow)],
-    ["As minhas tarefas", a.mine.filter((t) => !shown.has(t.id)).slice(0, 10).map(taskRow)],
-  ];
-  root.append(h("h1", { class: "serif greet" }, `${hello}, ${S.me ? S.me.name : ""}`), h("p", { class: "muted" }, longDate(todayISO())),
-    mindfulBox(), goalBox(a), compareStrip(a), kpis,
-    h("div", { class: "hgrid" }, blocks.map(([t, rows]) => slot3(t, rows))));
-}
-/* Faturado no mês (total com IVA dos trabalhos que passaram a Completo/Entregue) vs objetivo partilhado. */
-function goalBox(a) {
-  const billed = Number(a.month_billed_cents || 0), goal = Number(a.month_goal_cents || 0);
-  const now = new Date(), month = now.toLocaleDateString("pt-PT", { month: "long" });
-  const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate();
-  const pct = goal > 0 ? Math.round((billed / goal) * 100) : 0, C = 188.5;
-  const reached = goal > 0 && billed >= goal, missing = Math.max(0, goal - billed);
-  const svg = h("span", { class: "goal-ring" });
-  svg.innerHTML = `<svg width="74" height="74" viewBox="0 0 74 74" role="img" aria-label="${pct}% do objetivo"><circle cx="37" cy="37" r="30" fill="none" stroke="#ebe8e0" stroke-width="9"/>`
-    + `<circle cx="37" cy="37" r="30" fill="none" stroke="${reached ? "#24604a" : "#1d1d1b"}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(Math.min(pct, 100) / 100 * C).toFixed(1)} ${C}" transform="rotate(-90 37 37)"/>`
-    + `<text x="37" y="42" text-anchor="middle" font-size="${pct >= 100 ? 14 : 16}" font-weight="700" fill="#1d1d1b">${pct}%</text></svg>`;
-  const edit = async () => {
-    const vals = await formDialog({
-      title: "Objetivo mensal de faturação", values: { goal: goal / 100 }, ok: "Guardar", required: ["goal"],
-      intro: "Valor a faturar neste mês (com IVA). É o mesmo para os dois. Os meses seguintes herdam este valor e os anteriores mantêm o que tinham.", fields: [{ key: "goal", label: "Objetivo (€)", type: "number", dec: 2 }],
-      validate: (v) => (typeof v.goal === "number" && v.goal >= 0 ? null : "Indique um valor válido."),
-    });
-    if (vals && (await run(() => API.setGoal(Math.round(vals.goal * 100), todayISO().slice(0, 8) + "01"))).ok) { toast("Objetivo guardado."); refresh(); }
-  };
-  const tile = (lab, num, sub, cls) => h("div", { class: "t" }, h("span", { class: "lab2" }, lab), h("span", { class: "n serif " + (cls || "") }, num), sub);
-  return h("div", { class: "goal" },
-    h("div", { class: "t ring" }, svg, h("div", {}, h("div", { class: "lab2" }, month), h("div", { class: "muted small" }, "do objetivo mensal"))),
-    tile("Faturado", eur(billed), h("span", { class: "muted small" }, "este mês")),
-    tile("Objetivo", eur(goal), h("button", { type: "button", class: "linklike", onclick: edit }, "Editar")),
-    reached ? tile("Excedido", "+" + eur(billed - goal), h("span", { class: "muted small" }, "objetivo atingido"), "ok")
-      : tile("Falta", eur(missing), h("span", { class: "muted small" }, daysLeft === 0 ? "último dia do mês" : `${daysLeft} dia${daysLeft === 1 ? "" : "s"} até ao fim do mês`)));
-}
-/* Faixa discreta por baixo do objetivo: mês anterior (faturado, objetivo, o que faltou) e comparação com o mesmo dia. */
-function compareStrip(a) {
-  if (a.prev_month == null) return null;
-  const [py, pm] = a.prev_month.split("-").map(Number), pname = MONTHS[pm - 1];
-  const prevBilled = Number(a.prev_billed_cents || 0), prevGoal = Number(a.prev_goal_cents || 0);
-  const same = Number(a.prev_billed_same_day_cents || 0), now = Number(a.month_billed_cents || 0);
-  const day = Number(todayISO().slice(8, 10)), diff = now - same;
-  const miss = Math.max(0, prevGoal - prevBilled);
-  const cmp = prevBilled === 0 && now === 0 ? null
-    : h("span", {}, `Hoje vs dia ${day} de ${pname}: `, h("b", { class: diff > 0 ? "ok" : diff < 0 ? "danger" : "" }, diff === 0 ? "igual" : `${diff > 0 ? "▲ +" : "▼ −"}${eur(Math.abs(diff))}`));
-  void py;
-  return h("div", { class: "strip" },
-    h("span", {}, h("b", {}, pname.charAt(0).toUpperCase() + pname.slice(1))),
-    h("span", {}, "Faturado ", h("b", {}, eur(prevBilled))),
-    cmp,
-    h("span", {}, "Objetivo ", h("b", {}, eur(prevGoal))),
-    h("span", {}, miss > 0 ? ["Ficou a faltar ", h("b", {}, eur(miss))] : h("b", { class: "ok" }, "Objetivo atingido")),
-    h("a", { href: `#/relatorio/${a.prev_month.slice(0, 7)}` }, "Ver relatório mensal →"));
-}
-function mindfulBox() {
-  const m = momentoDoDia(), icon = h("span", { class: "mf-icon", title: m.nome });
-  icon.innerHTML = m.svg;
-  return h("div", { class: "mindful" }, h("div", { class: "mf-text" }, h("span", { class: "lab2" }, `Frase do dia · ${m.nome}`), h("q", {}, fraseDoDia())), icon);
+    h("span", { class: "tag" + (g.late ? " danger" : "") }, g.late ? "Em atraso" : "Por cobrar"), h("span", { class: "when" }, eur(g.total))));
+  const unpaidBox = unpaid.length ? h("section", { class: "box" }, h("h3", {}, h("span", {}, "Por cobrar"), h("span", {}, unpaidTotal ? eur(unpaidTotal) : "")), unpaidRows) : null;
+
+  const billed = Number(a.month_billed_cents || 0);
+  root.append(h("div", { class: "page-head" },
+    h("div", {}, h("div", { class: "sec-label" }, h("b", {}, "01"), "Hoje"), h("h1", {}, niceDay(today))),
+    h("div", { class: "spacer" }), h("div", { class: "fat" }, h("span", { class: "lab" }, "Faturado no mês"), h("b", {}, eur(billed)))),
+    h("div", { class: "hoje-grid" }, listBox, h("div", { class: "hoje-col" }, todoBox, unpaidBox)));
 }
 function rowCard(title, subtitle, due, onClick, { status, taskId } = {}) {
   const late = due && daysBetween(todayISO(), due) < 0;
@@ -161,13 +117,14 @@ async function pageClients(root) {
   const draw = () => {
     const rows = clients.filter((c) => matches(F.clients.q, c.name, c.email, c.phone, c.tax_id)).map((c) => ({
       onClick: () => { location.hash = `#/clientes/${c.id}`; },
-      cells: [{ t: c.name, b: true }, pill(c.status), label(c.source), [c.phone, c.email].filter(Boolean).join(" · ") || "—", { t: String(c.open_jobs), r: true }, { t: String(c.total_jobs), r: true }],
+      cells: [{ t: c.name, b: true }, [c.phone, c.email].filter(Boolean).join(" · ") || "—",
+        { t: Number(c.open_jobs) ? `${c.open_jobs} em curso` : (Number(c.total_jobs) ? `${c.total_jobs} no total` : "—"), r: true }],
     }));
-    clear(tableHost).append(table(["Cliente", "Estado", "Como chegou", "Contacto", { t: "Em curso", r: true }, { t: "Trabalhos", r: true }], rows,
+    clear(tableHost).append(table(["Cliente", "Contacto", { t: "Trabalhos", r: true }], rows,
       { empty: clients.length ? "Nenhum cliente corresponde à pesquisa." : "Ainda não há clientes. Comece por «+ Novo cliente»." }));
   };
   root.append(pageHeader("Clientes", btn("+ Novo cliente", async () => { const id = await editClient(null); if (id) location.hash = `#/clientes/${id}`; }, "primary")),
-    h("div", { class: "filters" }, searchBox("Pesquisar por nome, email, telefone ou NIF…", F.clients.q, (v) => { F.clients.q = v; draw(); })), tableHost);
+    h("div", { class: "filters" }, searchBox("Procurar cliente…", F.clients.q, (v) => { F.clients.q = v; draw(); })), tableHost);
   draw();
 }
 
@@ -183,8 +140,6 @@ async function pageClient(root, id) {
       onClick: () => openJob({ jobId: j.id }),
       cells: [{ t: orderNo(j.reference), b: true }, catTags(j), statusCell(j), dueCell(j.due_date, j.delivered_on, j.status === "Entregue"), payLabel(j), moneyCell(j.net_cents)],
     })), { empty: "Este cliente ainda não tem trabalhos." }),
-    Agenda: () => h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo evento", async () => { if (await editEvent(null, { client_id: c.id })) refresh(); }, "primary")),
-      eventsTable(ov.events || [], refresh)),
     Ficheiros: () => filesPanel({ client: c }).el,
     Contactos: () => h("div", {}, h("div", { class: "toolbar" }, btn("+ Novo contacto", async () => { if (await editContact(c.id)) refresh(); }, "primary")),
       table(["Nome", "Cargo", "Email", "Telefone", "Principal", ""], ov.contacts.map((k) => ({
@@ -196,6 +151,7 @@ async function pageClient(root, id) {
   const body = h("div", { class: "tab-body card" });
   const bar = h("div", { class: "tabs" });
   const show = () => {
+    if (!tabs[F.clientTab]) F.clientTab = "Trabalhos";
     clear(bar); clear(body);
     Object.keys(tabs).forEach((k) => bar.append(h("button", { type: "button", class: "tab" + (F.clientTab === k ? " on" : ""), onclick: () => { F.clientTab = k; show(); } }, k)));
     body.append(tabs[F.clientTab]());
@@ -205,7 +161,7 @@ async function pageClient(root, id) {
     h("div", { class: "page-head" }, btn("← Clientes", () => { location.hash = "#/clientes"; }, "flat"), h("div", { class: "spacer" }),
       btn("Editar", async () => { if (await editClient(c)) refresh(); }),
       btn("+ Trabalho", () => openJob({ clientId: c.id }), "primary"),
-      btn("Apagar", async () => {
+      moreMenu([["Apagar cliente…", async () => {
         if (!(await confirmDialog("Apagar cliente", `Apagar «${c.name}» e TUDO o que tem: ${ov.jobs.length} trabalho(s), contactos, tarefas e ficheiros. Não dá para desfazer (faça antes uma cópia de segurança, se tiver dúvidas).`, { yes: "Apagar", danger: true }))) return;
         const r = await run(async () => {
           const fl = await API.files(c.id, null);
@@ -214,7 +170,7 @@ async function pageClient(root, id) {
           if (paths.length) await sb.storage.from(BUCKET).remove(paths);
         });
         if (r.ok) location.hash = "#/clientes";
-      }, "danger")),
+      }, true]])),
     h("div", { class: "client-head" }, h("h1", { class: "serif" }, c.name), pill(c.status)),
     h("p", { class: "muted" }, bits.join("  ·  ")), c.notes ? h("p", { class: "notes" }, c.notes) : null,
     h("div", { class: "chips" },
@@ -237,19 +193,23 @@ function statusCell(j) {
 async function pageJobs(root) {
   if (F.pendingJobStatus) { F.jobs.status = F.pendingJobStatus; F.pendingJobStatus = null; }
   const jobs = await API.jobs();
-  const host = h("div"), total = h("p", { class: "muted total" });
+  const host = h("div"), total = h("p", { class: "total" }), pillsHost = h("div", { class: "pills" });
+  const FILTERS = [["Em curso", "open"], ["Todos", "all"], ["Por entregar", "Completo"], ["Por cobrar", "unpaid"]];
   const draw = () => {
     const f = F.jobs;
-    const shown = jobs.filter((j) => (f.status === "all" || (f.status === "open" && !["Entregue", "Cancelado"].includes(j.status)) || j.status === f.status)
-      && (!f.owner || String(j.owner_id) === f.owner) && (!f.cat || (j.cats || []).includes(f.cat))
+    const shown = jobs.filter((j) => (f.status === "all" || (f.status === "open" && !["Entregue", "Cancelado"].includes(j.status)) || (f.status === "unpaid" && !!payInfo(j)) || j.status === f.status)
       && matches(f.q, j.client_name, j.reference, "#" + j.reference, j.notes));
     clear(host);
-    const head = ["Nº", "Cliente", "Categorias", "Estado", "Prazo de entrega", "Pagamento", { t: "Valor s/ IVA", r: true }];
-    const rowOf = (j) => ({
-      onClick: () => openJob({ jobId: j.id }),
-      cells: [{ t: orderNo(j.reference), b: true }, { t: j.client_name, b: true }, catTags(j), statusCell(j),
-        dueCell(j.due_date, j.delivered_on, j.status === "Entregue" || j.status === "Cancelado"), payLabel(j), moneyCell(j.net_cents)],
-    });
+    const head = ["Nº", "Cliente", "Estado", "Prazo de entrega", { t: "Valor s/ IVA", r: true }];
+    const rowOf = (j) => {
+      const pi = payInfo(j), cats = (j.cats || []).map(label).join(" · ");
+      return {
+        onClick: () => openJob({ jobId: j.id }),
+        cells: [{ t: orderNo(j.reference), c: "muted" }, { node: h("span", { class: "nm2" }, h("b", {}, j.client_name), cats ? h("i", {}, cats) : null) },
+          { node: h("span", {}, statusCell(j).node, pi ? h("span", { class: "tag" + (pi.overdue ? " danger" : ""), style: { marginLeft: "10px" } }, pi.overdue ? "Em atraso" : "Por cobrar") : null) },
+          dueCell(j.due_date, j.delivered_on, j.status === "Entregue" || j.status === "Cancelado"), moneyCell(j.net_cents)],
+      };
+    };
     const live = shown.filter((j) => !j.on_hold);
     if (live.length) host.append(table(head, live.map(rowOf)));
     const held = shown.filter((j) => j.on_hold);
@@ -260,13 +220,11 @@ async function pageJobs(root) {
     }
     if (!shown.length) host.append(emptyNote(jobs.length ? "Nenhum trabalho com estes filtros." : "Ainda não há trabalhos. Crie um com «+ Novo trabalho»."));
     total.textContent = live.length ? `${live.length} trabalho(s) · ${eur(live.reduce((s, j) => s + j.net_cents, 0))} s/ IVA` : "";
+    clear(pillsHost).append(FILTERS.map(([t, v]) => h("button", { type: "button", class: "pill-btn" + (f.status === v ? " on" : ""), onclick: () => { F.jobs.status = v; draw(); } }, t)),
+      h("span", { class: "spacer" }), searchBox("Pesquisar…", f.q, (v) => { F.jobs.q = v; draw(); }));
   };
   root.append(pageHeader("Trabalhos", btn("+ Pedido ao cliente", async () => { if (await newRequestDialog()) refresh(); }), btn("+ Novo trabalho", () => openJob({}), "primary")),
-    h("div", { class: "filters" },
-      selectBox([["Em curso", "open"], ["Todos", "all"], ...JOB_STATUSES.map((s) => [s, s])], F.jobs.status, (v) => { F.jobs.status = v; draw(); }),
-      selectBox([["Todas as categorias", ""], ...ITEM_CATS.map((c) => [label(c), c])], F.jobs.cat, (v) => { F.jobs.cat = v; draw(); }),
-      selectBox([["Todos os responsáveis", ""], ...S.users.map((u) => [u.name, String(u.id)])], F.jobs.owner, (v) => { F.jobs.owner = v; draw(); }),
-      searchBox("Pesquisar por cliente ou número…", F.jobs.q, (v) => { F.jobs.q = v; draw(); })), host, total);
+    pillsHost, host, total);
   draw();
 }
 
@@ -285,14 +243,14 @@ function reportChart(series, activeKey) {
   let g = "", step = "";
   series.forEach((m, i) => {
     const x = left + i * slot + slot / 2, k = monthKey(m.month), on = k === activeKey, yy = y(m.billed_cents);
-    g += `<rect x="${(x - bw / 2).toFixed(1)}" y="${yy.toFixed(1)}" width="${bw}" height="${Math.max(0, base - yy).toFixed(1)}" rx="4" fill="${on ? "#1d1d1b" : "#c9c5b9"}"/>`;
-    g += `<text x="${x.toFixed(1)}" y="${(yy - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="#55524b">${Math.round(Number(m.billed_cents) / 100)}</text>`;
-    g += `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" font-size="11" fill="#77746c">${MONTHS_SHORT[Number(k.slice(5)) - 1]}</text>`;
+    g += `<rect x="${(x - bw / 2).toFixed(1)}" y="${yy.toFixed(1)}" width="${bw}" height="${Math.max(0, base - yy).toFixed(1)}" rx="4" fill="${on ? "#d9cfba" : "#2b2a27"}"/>`;
+    g += `<text x="${x.toFixed(1)}" y="${(yy - 5).toFixed(1)}" text-anchor="middle" font-size="10" fill="#b0ada5">${Math.round(Number(m.billed_cents) / 100)}</text>`;
+    g += `<text x="${x.toFixed(1)}" y="${H - 9}" text-anchor="middle" font-size="11" fill="#8a877f">${MONTHS_SHORT[Number(k.slice(5)) - 1]}</text>`;
     const gy = y(m.goal_cents).toFixed(1);
     step += `${i ? "L" : "M"}${(left + i * slot).toFixed(1)},${gy} L${(left + (i + 1) * slot).toFixed(1)},${gy} `;
   });
   const el = h("div", { class: "rp-chart" });
-  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Faturado nos últimos 12 meses">${g}<path d="${step}" fill="none" stroke="#c0594a" stroke-width="1.5" stroke-dasharray="5 4"/></svg>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Faturado nos últimos 12 meses">${g}<path d="${step}" fill="none" stroke="#d08a78" stroke-width="1.5" stroke-dasharray="5 4"/></svg>`;
   return el;
 }
 
@@ -319,7 +277,7 @@ async function pageReport(root, arg) {
   const jobsList = r.jobs;
   const pdf = () => printReport(r, key);
   root.append(
-    h("div", { class: "page-head" }, h("h1", {}, "Relatório mensal"), h("div", { class: "spacer" }),
+    h("div", { class: "page-head" }, h("div", {}, h("div", { class: "sec-label" }, h("b", {}, "08"), "Relatório"), h("h1", {}, "Relatório mensal")), h("div", { class: "spacer" }),
       h("div", { class: "month-nav" },
         h("button", { type: "button", class: "btn", "aria-label": "Mês anterior", onclick: () => { location.hash = `#/relatorio/${prevKey}`; } }, "‹"),
         h("span", { class: "mn-label" }, monthName(key)),
@@ -386,13 +344,102 @@ async function pageCatalog(root) {
   const missing = items.filter((c) => c.active && !c.unit_price_cents).length;
   root.append(pageHeader("Catálogo", btn("+ Novo item", async () => { if (await editCatalogItem(null)) refresh(); }, "primary")),
     missing ? h("p", { class: "notice" }, `${missing} item(ns) ativo(s) ainda sem preço. Clique num item para definir o preço — é o que aparece nos trabalhos e orçamentos.`) : null,
-    table(["Serviço / produto", "Categoria", "Unidade", { t: "Preço unit. s/ IVA", r: true }, { t: "IVA", r: true }, "Ativo", ""], items.map((c) => ({
+    table(["Serviço / produto", "Categoria", "Unidade", { t: "Preço s/ IVA", r: true }, { t: "IVA", r: true }, "Ativo", ""], items.map((c) => ({
       onClick: async () => { if (await editCatalogItem(c)) refresh(); },
       cells: [{ t: c.name, b: true }, label(c.category), c.unit, c.unit_price_cents ? moneyCell(c.unit_price_cents) : { t: "por definir", r: true, c: "danger" },
         { t: `${numText(c.vat_rate)}%`, r: true }, c.active ? "Sim" : { t: "Não", c: "muted" },
-        { node: btn("Apagar", async () => {
+        { node: moreMenu([["Apagar item…", async () => {
           if (await confirmDialog("Apagar item", `Apagar «${c.name}» do catálogo? Os orçamentos e trabalhos que já o usam não mudam.`, { yes: "Apagar", danger: true })
             && (await run(() => API.remove("catalog_items", c.id))).ok) refresh();
-        }, "danger") }],
+        }, true]]) }],
     })), { empty: "O catálogo está vazio." }));
+}
+
+/* ---------- Ficheiros (todos os ficheiros: recentes e por cliente) ---------- */
+F.files = { view: "recentes", client: null, q: "" };
+async function pageFiles(root) {
+  const [files, clients] = await Promise.all([API.files(null, null), API.clients()]);
+  const names = new Map(clients.map((c) => [c.id, c.name]));
+  const host = h("div"), pillsHost = h("div", { class: "pills" });
+  const VIEWS = [["recentes", "Recentes"], ["clientes", "Por cliente"], ["arte final", "Artes finais"], ["prova", "Provas"]];
+  const openFile = (f) => run(() => openStored(f.storage_path, f.name, false));
+  const draw = () => {
+    const f = F.files;
+    clear(host);
+    if (f.view === "clientes" && f.client == null) {
+      const by = new Map();
+      files.forEach((x) => by.set(x.client_id, (by.get(x.client_id) || 0) + 1));
+      const tiles = [...by.entries()].map(([id, n]) => ({ id, n, name: names.get(id) || "Sem cliente" })).filter((t) => matches(f.q, t.name)).sort((a, b) => a.name.localeCompare(b.name, "pt"));
+      host.append(tiles.length ? h("div", { class: "f-tiles" }, tiles.map((t) => h("button", { type: "button", class: "f-tile", onclick: () => { f.client = t.id; draw(); } }, h("b", {}, t.name), h("span", {}, `${t.n} ficheiro${t.n === 1 ? "" : "s"}`))))
+        : emptyNote("Ainda não há ficheiros. Junta-os na ficha de um cliente ou de um trabalho."));
+      return;
+    }
+    let rows = files.filter((x) => (f.client == null || x.client_id === f.client) && (f.view !== "arte final" && f.view !== "prova" || x.kind === f.view)
+      && matches(f.q, x.name, names.get(x.client_id), x.job_ref ? orderNo(x.job_ref) : ""));
+    if (f.view === "recentes" && f.client == null && !f.q) rows = rows.slice(0, 40);
+    if (f.client != null) host.append(h("p", { class: "muted", style: { marginBottom: "10px" } }, btn(`← Todos os clientes`, () => { f.client = null; draw(); }, "flat"), ` ${names.get(f.client) || ""}`));
+    host.append(table(["Ficheiro", "Cliente", "Trabalho", "Tipo", { t: "Quando", r: true }], rows.map((x) => ({
+      onClick: () => openFile(x),
+      cells: [{ t: x.name, b: true }, { node: h("a", { href: `#/clientes/${x.client_id}`, class: "muted", onclick: (e) => e.stopPropagation() }, names.get(x.client_id) || "—") },
+        x.job_ref ? orderNo(x.job_ref) : "—", { node: h("span", {}, label(x.kind), x.approved ? h("span", { class: "tag ok", style: { marginLeft: "8px" } }, "Aprovado") : null) },
+        { t: fmtDate(isoOfTimestamp(x.created_at)), r: true, c: "muted" }],
+    })), { empty: files.length ? "Nenhum ficheiro corresponde." : "Ainda não há ficheiros. Junta-os na ficha de um cliente ou de um trabalho." }));
+  };
+  const drawPills = () => {
+    const f = F.files;
+    clear(pillsHost).append(VIEWS.map(([v, t]) => h("button", { type: "button", class: "pill-btn" + (f.view === v ? " on" : ""), onclick: () => { f.view = v; f.client = null; drawPills(); draw(); } }, t)),
+      h("span", { class: "spacer" }), searchBox("Pesquisar ficheiro…", f.q, (v) => { f.q = v; draw(); }));
+  };
+  const upload = async () => {
+    const vals = await formDialog({ title: "Carregar ficheiro", ok: "Continuar", required: ["client_id"], values: {},
+      intro: "Escolhe o cliente: os ficheiros juntam-se na ficha dele (separador Ficheiros).",
+      fields: [{ key: "client_id", label: "Cliente", type: "select", options: clients.map((c) => ({ label: c.name, value: c.id })) }] });
+    if (vals && vals.client_id) { F.clientTab = "Ficheiros"; location.hash = `#/clientes/${vals.client_id}`; }
+  };
+  root.append(pageHeader("Ficheiros", btn("Carregar ficheiro", upload, "primary")), pillsHost, host);
+  drawPills(); draw();
+}
+
+/* ---------- pesquisa global (⌘K) ---------- */
+async function openSearch() {
+  if (document.querySelector("dialog.gs")) return;
+  let data = null;
+  const dlg = h("dialog", { class: "gs" });
+  const input = h("input", { type: "search", placeholder: "Pesquisar clientes, trabalhos e ficheiros…", autocomplete: "off", "aria-label": "Pesquisar" });
+  const res = h("div", { class: "gs-res" });
+  dlg.append(input, res, h("div", { class: "gs-hint" }, "↑ ↓ para escolher · Enter para abrir · Esc para fechar"));
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
+  document.body.append(dlg); dlg.showModal(); input.focus();
+  const hl = (text, q) => { const t = String(text ?? ""), i = q ? t.toLowerCase().indexOf(q.toLowerCase()) : -1;
+    return i < 0 ? t : [t.slice(0, i), h("mark", {}, t.slice(i, i + q.length)), t.slice(i + q.length)]; };
+  let items = [], sel = 0;
+  const go = (it) => { dlg.close(); it.run(); };
+  const draw = () => {
+    clear(res); items = [];
+    const q = input.value.trim();
+    if (!q || !data) { if (q && !data) res.append(h("p", { class: "muted", style: { padding: "14px 0" } }, "A carregar…")); return; }
+    const groups = [
+      ["Clientes", data.clients.filter((c) => matches(q, c.name, c.email, c.phone, c.tax_id)).slice(0, 5).map((c) => ({ main: c.name, sub: c.phone || c.email || "", run: () => { location.hash = `#/clientes/${c.id}`; } }))],
+      ["Trabalhos", data.jobs.filter((j) => matches(q, j.client_name, j.reference, "#" + j.reference, j.notes)).slice(0, 5).map((j) => ({ main: `${orderNo(j.reference)} · ${j.client_name}`, sub: "", tag: j.on_hold ? "Stand-by" : j.status, run: () => openJob({ jobId: j.id }) }))],
+      ["Ficheiros", data.files.filter((f) => matches(q, f.name)).slice(0, 5).map((f) => ({ main: f.name, sub: data.names.get(f.client_id) || "", run: () => run(() => openStored(f.storage_path, f.name, false)) }))],
+    ];
+    groups.forEach(([g, list]) => { if (!list.length) return;
+      res.append(h("div", { class: "gs-g" }, g));
+      list.forEach((it) => { const k = items.length; items.push(it);
+        res.append(h("div", { class: "gs-i" + (k === sel ? " sel" : ""), onclick: () => go(it), onmousemove: () => { if (sel !== k) { sel = k; draw2(); } } },
+          h("b", {}, hl(it.main, q)), it.sub ? h("i", {}, hl(it.sub, q)) : null, h("span", { class: "sp" }), it.tag ? h("span", { class: "tag" }, it.tag) : null)); });
+    });
+    if (!items.length) res.append(h("p", { class: "muted", style: { padding: "14px 0" } }, "Nada encontrado."));
+  };
+  const draw2 = () => res.querySelectorAll(".gs-i").forEach((el, k) => el.classList.toggle("sel", k === sel));
+  input.addEventListener("input", () => { sel = 0; draw(); });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); dlg.close(); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); sel = Math.min(sel + 1, items.length - 1); draw2(); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); sel = Math.max(sel - 1, 0); draw2(); }
+    else if (e.key === "Enter" && items[sel]) { e.preventDefault(); go(items[sel]); }
+  });
+  const r = await run(async () => { const [clients, jobs, files] = await Promise.all([API.clients(), API.jobs(), API.files(null, null)]); return { clients, jobs, files, names: new Map(clients.map((c) => [c.id, c.name])) }; });
+  if (r.ok) { data = r.value; draw(); }
 }
