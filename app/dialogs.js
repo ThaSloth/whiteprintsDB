@@ -535,18 +535,41 @@ async function showJob({ jobId, clientId }) {
                 if ((await run(() => API.applyRequest(job.id))).ok) { toast("Pedido aplicado: acrescente os preços."); openNext = job.id; closeJob(job.id); }
               }, "primary"));
           }
-        } else if (job.public_token && ["Em orçamento"].includes(job.status)) {
+        } else if (job.status === "Em orçamento") {
+          /* Orçamento por link: serve para trabalhos que vieram de um pedido do cliente E para trabalhos criados por nós
+             (sem pedido). Se o trabalho ainda não tem link, é criado ao copiar ou enviar. */
           const total = (() => { try { return totalsOf(editor.getLines()).gross_cents; } catch { return null; } })();
+          const validUntil = addBusinessDays(job.quoted_on || todayISO(), QUOTE_VALID_DAYS);
+          const prepareLink = async () => {
+            await flushLines();
+            const g = grossNow();
+            if (!g || g <= 0) { await inform("Orçamento a 0 €", "O orçamento está a 0 €: não é possível enviá-lo ao cliente. Acrescente as linhas com os preços.", { error: true }); return null; }
+            const t = job.public_token || (await run(() => API.ensureToken(job.id))).value;
+            if (!t) return null;
+            job.public_token = t;
+            if (!job.quoted_on || todayISO() > addBusinessDays(job.quoted_on, QUOTE_VALID_DAYS)) {   // validade já passou: o orçamento sai hoje
+              if (!(await run(() => API.renewQuote(job.id))).ok) return null;
+              job.quoted_on = todayISO(); job.quote_update_requested = false;
+            }
+            return t;
+          };
           rows.push(h("div", { class: "req-line" }, h("div", { class: "grow" }, h("b", {}, "Orçamento por link"),
-            h("div", { class: "muted" }, [job.quote_opened_at ? `Aberto pelo cliente a ${fmtDateFull(isoOfTimestamp(job.quote_opened_at))}` : "Ainda não aberto pelo cliente",
-              job.quote_read_seconds ? `leu durante ${fmtDuration(job.quote_read_seconds)}` : null].filter(Boolean).join(" · "))),
-            btn("Copiar link", () => copyLink("orcamento")),
+            h("div", { class: "muted" }, !job.public_token
+              ? `Ainda não foi enviado ao cliente. Ao enviar, o cliente recebe um link para ver, aprovar ou recusar o orçamento${job.request_at ? "" : " (mesmo sem ter feito o pedido pelo formulário)"}.`
+              : [job.quote_opened_at ? `Aberto pelo cliente a ${fmtDateFull(isoOfTimestamp(job.quote_opened_at))}` : "Ainda não aberto pelo cliente",
+                 job.quote_read_seconds ? `leu durante ${fmtDuration(job.quote_read_seconds)}` : null,
+                 todayISO() > validUntil ? "validade expirada — ao reenviar, renova para hoje" : null].filter(Boolean).join(" · "))),
+            btn("Copiar link", async () => {
+              const t = await prepareLink(); if (!t) return;
+              try { await navigator.clipboard.writeText(publicUrl("orcamento", t)); toast("Link copiado."); } catch { await inform("Link", publicUrl("orcamento", t)); }
+              renderReq();
+            }),
             btn("Enviar orçamento…", async () => {
-              await flushLines();
-              const g = grossNow();
-              if (!g || g <= 0) return inform("Orçamento a 0 €", "O orçamento está a 0 €: não é possível enviar o email ao cliente. Acrescente as linhas com os preços.", { error: true });
-              sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage(job, publicUrl("orcamento", job.public_token), total ?? 0),
-              subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone });
+              const t = await prepareLink(); if (!t) return;
+              renderReq();
+              if (!client.email && !client.phone) toast("Este cliente não tem email nem telefone: use «Copiar» e envie por outro meio.");
+              sendDialog({ title: "Enviar orçamento ao cliente", text: quoteMessage({ ...job, client_name: job.client_name || client.name }, publicUrl("orcamento", t), total ?? 0),
+                subject: `Orçamento #${job.reference} — whiteprints`, email: client.email, phone: client.phone });
             }, "primary")));
           if (job.quote_update_requested) rows.push(h("div", { class: "grow warn" }, h("b", {}, "O cliente pediu a atualização do orçamento."), h("div", { class: "muted" }, "Reveja os preços e renove a validade.")),
             btn("Renovar validade (hoje)", async () => { if ((await run(() => API.renewQuote(job.id))).ok) { toast("Validade renovada."); await reload(); } }));
