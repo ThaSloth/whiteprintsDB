@@ -263,3 +263,14 @@ Se receberem uma versão nova, no GitHub abra o ficheiro, ✏️ editar, cole o 
 
 - **Stand-by:** em cada trabalho (ainda não completo) há o botão «⏸ Stand-by». O trabalho fica guardado com o mesmo estado, mas sai da lista principal, do Hoje (atrasados, a vencer, provas, números por estado) e das contas; aparece na secção «Em stand-by» (fechada) no fim de Trabalhos. «▶ Retomar» devolve-o ao estado em que estava. Um trabalho em stand-by não muda de estado até ser retomado.
 - **Barra lateral:** o Relatório fica sozinho por baixo de uma linha de separação, depois de Calculadora. O cumprimento do Hoje ficou mais pequeno.
+
+
+## Orçamento por link também para trabalhos criados por nós (14/12/2026)
+- Em qualquer trabalho «Em orçamento» aparece a faixa **«Orçamento por link»** com **Copiar link** e **Enviar orçamento…** — mesmo que o cliente não tenha feito o pedido pelo formulário.
+- O link é criado na primeira vez que copiam ou enviam. O cliente abre `orcamento.html`, vê as linhas e o total e pode **aprovar** (passa a Adjudicado, com aviso no sino e email), **recusar** (passa a Cancelado) ou, se expirou, pedir atualização.
+- Se o trabalho foi criado há mais de 7 dias úteis, ao enviar a validade é renovada para hoje (para o cliente não receber um orçamento já expirado).
+- Um orçamento a 0 € não é enviado (aparece um aviso para acrescentar os preços).
+- Não precisa de alterar a base de dados: basta substituir `app/dialogs.js` no GitHub.
+
+## Ligação ao site whiteprints.pt
+O site usa o mesmo Supabase, no esquema `site`. Ao alterar a app, não mudar o nome nem apagar o que o formulário do site usa (ver o documento «whiteprints-site-e-app-regras» no projeto).
